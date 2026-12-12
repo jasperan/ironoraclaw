@@ -186,5 +186,18 @@ class SafetyShimTest(unittest.TestCase):
         self.assertEqual(stale, [], "no longer use the shim: delete them from SHIM_USERS")
 
 
+class RootAgentFileTest(unittest.TestCase):
+    def test_paths_named_in_claude_md_exist(self):
+        text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+        missing = []
+        for token in sorted(set(re.findall(r"`([^`\s]+)`", text))):
+            if re.search(r"[*<>{}$=:|]|^[~.]{1,2}/|^https?:|\.\.\.", token):
+                continue
+            if "/" in token or re.search(r"\.(md|rs|toml|json|py|sh|yml|example)$", token):
+                if not (ROOT / token).exists():
+                    missing.append(token)
+        self.assertEqual(missing, [], "CLAUDE.md names paths that do not exist")
+
+
 if __name__ == "__main__":
     unittest.main()
