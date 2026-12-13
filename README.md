@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Rust-1.92+-DEA584?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 1.92+" />
+  <img src="https://img.shields.io/badge/Rust-1.98-DEA584?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 1.98" />
   <img src="https://img.shields.io/badge/Oracle_AI_Database-26ai_Free-F80000?style=for-the-badge&logo=oracle&logoColor=white" alt="Oracle AI Database 26ai Free" />
   <img src="https://img.shields.io/badge/backend-Ollama-black?style=for-the-badge" alt="Ollama" />
   <a href="https://docs.oracle.com/en-us/iaas/Content/generative-ai/home.htm"><img src="https://img.shields.io/badge/OCI-GenAI-F80000.svg?style=for-the-badge&logo=oracle&logoColor=white" alt="OCI GenAI" /></a>
@@ -24,11 +24,17 @@
 
 ---
 
-IronOraClaw is a fork of [IronClaw](https://github.com/nearai/ironclaw) that replaces **ALL** storage backends with **Oracle AI Database** as the exclusive persistence layer. Every byte of memory, conversation, job state, and embedding lives in Oracle -- no PostgreSQL, no SQLite, no files.
+IronOraClaw is [IronClaw](https://github.com/nearai/ironclaw) with **Oracle AI
+Database** as its durable storage plane. IronClaw's Reborn architecture routes
+every durable byte through one storage contract (`RootFilesystem`); IronOraClaw
+adds a native Oracle implementation of that contract, so conversations,
+transcripts, memory documents, events, projections and scheduled triggers all
+live in Oracle, with in-database full-text matching and **AI Vector Search**
+for semantic recall.
 
 ## Architecture at a Glance
 
-> **Full interactive presentation**: Open [`ironclaw-presentation.html`](ironclaw-presentation.html) in your browser for all 26 slides with animations and keyboard navigation.
+> **Full interactive presentation**: Open [`ironclaw-presentation.html`](ironclaw-presentation.html) in your browser for all slides with animations and keyboard navigation. (The deck predates the Reborn rewrite; the storage story below is current.)
 
 <table>
 <tr>
@@ -37,282 +43,350 @@ IronOraClaw is a fork of [IronClaw](https://github.com/nearai/ironclaw) that rep
 </tr>
 <tr>
 <td align="center"><strong>System Overview</strong><br><img src="docs/slides/04-architecture.jpg" alt="Architecture" width="400"/></td>
-<td align="center"><strong>6 Channel Types</strong><br><img src="docs/slides/09-channels.jpg" alt="Channels" width="400"/></td>
+<td align="center"><strong>Channels</strong><br><img src="docs/slides/09-channels.jpg" alt="Channels" width="400"/></td>
 </tr>
 <tr>
 <td align="center"><strong>Defense in Depth</strong><br><img src="docs/slides/18-safety.jpg" alt="Safety" width="400"/></td>
-<td align="center"><strong>10 Core Traits</strong><br><img src="docs/slides/25-traits.jpg" alt="Core Traits" width="400"/></td>
+<td align="center"><strong>Core Traits</strong><br><img src="docs/slides/25-traits.jpg" alt="Core Traits" width="400"/></td>
 </tr>
 </table>
 
-## Why Oracle AI Database?
+## What lives in Oracle AI Database
 
-- **In-Database ONNX Embeddings**: Generate 384-dim vectors with `VECTOR_EMBEDDING()` -- zero API calls, zero latency
-- **AI Vector Search**: Semantic recall via `VECTOR_DISTANCE()` with COSINE similarity
-- **ACID Transactions**: No data loss on crash, ever
-- **Multi-Agent Isolation**: Each agent gets its own namespace via `agent_id`
-- **Enterprise-Grade**: Connection pooling, automatic indexing, audit trails
+| Reborn surface | Oracle implementation |
+|---|---|
+| Storage fabric (`RootFilesystem`: records, CAS versions, directory listings, atomic subtree creation, multi-key transactions) | `OracleRootFilesystem` (`crates/substrates/ironclaw_filesystem/src/oracle*`) — `MERGE` upserts, optimistic CAS on a version column, `SELECT … FOR UPDATE` transactions |
+| Threads, transcripts, memory documents, projects, skills, notifications, outbound state | Domain stores mounted on the Oracle filesystem (`/tenants`, `/engine`, …) |
+| Full-text search (`Fts` / `FtsRanked` filters) | Whole-token `REGEXP_LIKE` candidate selection in SQL, ranked with the shared term-coverage score |
+| Semantic recall (`VectorNearest`) | `VECTOR` column + `VECTOR_DISTANCE(…, COSINE)` (exact cosine fallback on non-ASSM tablespaces) |
+| Durable event log, ordered projections, sequences | Oracle-backed event stores (`RebornEventStoreConfig::OracleFilesystem`) |
+| Scheduled triggers (cron, fire claims, run history) | `OracleTriggerRepository` (`crates/domains/ironclaw_triggers/src/oracle.rs`) |
 
-## Features
+Why Oracle AI Database:
 
-### From IronClaw
+- **AI Vector Search**: semantic recall via `VECTOR_DISTANCE()` next to the
+  relational data, in the same transaction.
+- **In-database search**: full-text matching over memory and transcripts runs
+  in SQL, next to the JSON indexes.
+- **ACID transactions**: CAS updates and multi-record invariants commit or roll
+  back together; no data loss on crash.
+- **Tenant isolation**: every record is scoped by its Reborn mount path.
+- **One database, many surfaces**: no separate vector store, queue or search
+  index to operate.
 
-- **WASM Sandbox** -- Untrusted tools run in isolated WebAssembly containers with capability-based permissions
-- **Multi-Channel** -- REPL, HTTP webhooks, Telegram, Slack, Signal, Discord, and web gateway
-- **Routines** -- Cron schedules, event triggers, webhook handlers for background automation
-- **Self-Repair** -- Automatic detection and recovery of stuck operations
-- **Hybrid Search** -- Full-text + vector search using Reciprocal Rank Fusion
-- **Dynamic Tool Generation** -- Describe what you need, and IronOraClaw builds it as a WASM tool
-- **Parallel Jobs** -- Handle multiple requests concurrently with isolated contexts
-- **Docker Sandbox** -- Isolated container execution with per-job tokens and orchestrator/worker pattern
+The schema is created idempotently on startup; there is no separate migration
+command.
 
-### Oracle AI Database Additions
+## Quick Start (Oracle AI Database)
 
-- Oracle AI Database as **exclusive storage** (no PostgreSQL, no SQLite, no files)
-- In-database ONNX embeddings (`ALL_MINILM_L12_V2`)
-- **15 IRON_* tables** with vector indexes
-- `setup-oracle` CLI for one-command database setup
-- **Default: [Oracle AI Database 26ai Free](https://www.oracle.com/database/free/) container** for local development
-- **Optional: [Oracle Autonomous Database](https://www.oracle.com/autonomous-database/)** for managed cloud deployment via the Deploy to Oracle Cloud button
-
-## Quick Start
-
-<!-- one-command-install -->
-> **One-command install**: clone, configure, and run in a single step:
->
-> ```bash
-> curl -fsSL https://raw.githubusercontent.com/jasperan/ironoraclaw/main/install.sh | bash
-> ```
->
-> <details><summary>Advanced options</summary>
->
-> Override install location:
-> ```bash
-> PROJECT_DIR=/opt/myapp curl -fsSL https://raw.githubusercontent.com/jasperan/ironoraclaw/main/install.sh | bash
-> ```
->
-> Or install manually:
-> ```bash
-> git clone https://github.com/jasperan/ironoraclaw.git
-> cd ironoraclaw
-> # See below for setup instructions
-> ```
-> </details>
-
-
-### Prerequisites
-
-- Rust 1.92+
-- [Oracle AI Database 26ai Free](https://www.oracle.com/database/free/) (Docker) -- the default backend
-- Oracle Instant Client (for building)
-
-### 1. Build
+Prerequisites: Rust 1.98 (pinned by `rust-toolchain.toml`), Node.js 22 with
+Corepack/pnpm (WebUI bundle), Docker or Podman, and
+[Oracle Instant Client](https://www.oracle.com/database/technologies/instant-client.html)
+on `LD_LIBRARY_PATH` (the `oracle` crate loads `libclntsh` at runtime).
 
 ```bash
-git clone https://github.com/jasperan/ironoraclaw.git
-cd ironoraclaw
-cargo build --release
-```
+# 1. Build (or: curl -fsSL https://raw.githubusercontent.com/jasperan/ironoraclaw/main/install.sh | bash)
+git clone https://github.com/jasperan/ironoraclaw.git && cd ironoraclaw
+corepack enable pnpm
+cargo build --release -p ironclaw
+ln -sf "$PWD/target/release/ironclaw" ~/.local/bin/ironoraclaw
 
-### 2. Start Oracle Database
-
-```bash
+# 2. Start Oracle AI Database 26ai Free and create the ironoraclaw user
+export ORACLE_PWD='choose-a-strong-password'
+docker compose up oracle-db -d
 ./scripts/setup-oracle.sh
-# Or manually:
-docker compose up oracle-db -d
+
+# 3. Point IronOraClaw at Oracle and onboard
+export DATABASE_BACKEND=oracle
+export IRONORACLAW_ORACLE_HOST=localhost IRONORACLAW_ORACLE_SERVICE=FREEPDB1
+export IRONORACLAW_ORACLE_USER=ironoraclaw IRONORACLAW_ORACLE_PASSWORD="$ORACLE_PWD"
+ironoraclaw onboard
+ironoraclaw serve
 ```
 
-### 3. Initialize
+The shipping binary keeps upstream's name, `ironclaw` (release, Docker and
+smoke-test lanes pin it); `ironoraclaw` is installed as an alias and the CLI
+help identifies itself as IronOraClaw.
+
+### Selecting the backend
+
+Oracle is opt-in for the local runtime profiles; without it the runtime keeps
+upstream's embedded libSQL database.
+
+| Setting | Meaning |
+|---|---|
+| `DATABASE_BACKEND=oracle` (or `oracledb`) | Use Oracle AI Database. `DATABASE_BACKEND=libsql` forces the embedded default. |
+| `[storage] backend = "oracle"` in `config.toml` | Same, from the boot config. |
+| `IRONORACLAW_ORACLE_DSN` | Easy Connect string, TNS alias or Autonomous Database DSN (selects Oracle when set; wins over host/port/service). |
+| `IRONORACLAW_ORACLE_HOST` / `_PORT` / `_SERVICE` | Easy Connect parts (defaults `localhost` / `1521` / `FREEPDB1`; a host selects Oracle). |
+| `IRONORACLAW_ORACLE_USER` / `_PASSWORD` | Credentials (user defaults to `ironoraclaw`; the password is required). |
+| `IRONORACLAW_ORACLE_POOL_MAX` | Session pool size (default 8). |
+
+For Autonomous AI Database set `IRONORACLAW_ORACLE_DSN` to the wallet's service
+alias and `TNS_ADMIN` to the unzipped wallet directory.
+
+### Oracle integration tests
 
 ```bash
-./target/release/ironoraclaw setup-oracle
-./target/release/ironoraclaw onboard
+export LD_LIBRARY_PATH=/path/to/instantclient
+export IRONORACLAW_TEST_ORACLE_CONNECT=localhost:1521/FREEPDB1
+export IRONORACLAW_TEST_ORACLE_USER=ironoraclaw IRONORACLAW_TEST_ORACLE_PASSWORD=...
+cargo test -p ironclaw_filesystem --test oracle_root_filesystem_contract
+cargo test -p ironclaw_triggers --test repository_contract oracle
+python3 -m unittest discover -s tests/conventions -v
 ```
 
-### 4. Chat
-
-```bash
-./target/release/ironoraclaw agent -m "Hello! Remember that I love Rust."
-./target/release/ironoraclaw agent -m "What programming language do I like?"
-```
-
-### 5. Inspect
-
-```bash
-./target/release/ironoraclaw oracle-inspect
-./target/release/ironoraclaw oracle-inspect memories --search "programming"
-```
-
-## Docker Compose
-
-```bash
-# Full stack: Oracle AI Database 26ai Free + IronOraClaw
-docker compose up -d
-
-# With custom API key
-API_KEY=sk-... docker compose up -d
-
-# Oracle AI Database 26ai Free only (for local development)
-docker compose up oracle-db -d
-```
-
-The Oracle AI Database 26ai Free container takes approximately 2 minutes to initialize on first start. The `ironoraclaw` service will wait for it to become healthy before starting.
+Without `IRONORACLAW_TEST_ORACLE_CONNECT` the Oracle legs skip, like upstream's
+Docker-gated PostgreSQL legs.
 
 ## OCI Generative AI (Optional)
 
-IronOraClaw can optionally use **OCI Generative AI** as an LLM backend via the `oci-openai` Python library. This is **not required** -- Ollama remains the default and recommended LLM backend.
+IronOraClaw can optionally use **OCI Generative AI** as an LLM backend through
+the bundled OpenAI-compatible proxy in [`oci-genai/`](oci-genai/README.md).
+Ollama remains the default local backend.
 
-### Why OCI GenAI?
+- **Enterprise models**: xAI Grok, Meta Llama, Cohere and others through OCI.
+- **OCI-native auth**: uses your `~/.oci/config` profile.
+- **Same region as your database**: inference and storage side by side.
 
-- **Enterprise models** -- Access xAI Grok, Meta Llama, Cohere, and other models through OCI
-- **OCI-native auth** -- Uses your existing `~/.oci/config` profile (no separate API keys)
-- **Same region as your database** -- Run inference and storage in the same OCI region
+```bash
+cd oci-genai && uv run --with-requirements requirements.txt python proxy.py   # http://localhost:9999/v1
+export LLM_BACKEND=openai_compatible LLM_BASE_URL=http://localhost:9999/v1
+export LLM_MODEL=meta.llama-3.3-70b-instruct
+```
 
-### Setup
+The proxy enforces origin checks and a bearer token; see
+[`oci-genai/README.md`](oci-genai/README.md).
 
-1. **Install the OCI GenAI proxy:**
-   ```bash
-   cd oci-genai
-   pip install -r requirements.txt
-   ```
+## Deploy to Oracle Cloud
 
-2. **Configure OCI credentials** (`~/.oci/config`):
-   ```ini
-   [DEFAULT]
-   user=ocid1.user.oc1..aaaaaaaaexample
-   fingerprint=aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99
-   tenancy=ocid1.tenancy.oc1..aaaaaaaaexample
-   region=us-chicago-1
-   key_file=~/.oci/oci_api_key.pem
-   ```
+The Resource Manager stack in [`deploy/oci/`](deploy/oci/) provisions an Oracle
+Linux instance with Ollama, Oracle AI Database 26ai Free (or Autonomous AI
+Database), builds IronOraClaw and runs `ironoraclaw serve` as a systemd service.
 
-3. **Set environment variables:**
-   ```bash
-   export OCI_PROFILE=DEFAULT
-   export OCI_REGION=us-chicago-1
-   export OCI_COMPARTMENT_ID=ocid1.compartment.oc1..your-compartment-ocid
-   ```
+## Philosophy
 
-4. **Start the OCI GenAI proxy:**
-   ```bash
-   cd oci-genai
-   python proxy.py
-   # Proxy runs at http://localhost:9999/v1
-   ```
+IronClaw is built on a simple principle: **your AI assistant should work for you, not against you**.
 
-5. **Configure IronOraClaw** (`.env` or environment):
-   ```bash
-   LLM_BACKEND=openai_compatible
-   LLM_BASE_URL=http://localhost:9999/v1
-   LLM_API_KEY=oci-genai
-   LLM_MODEL=meta.llama-3.3-70b-instruct
-   ```
+In a world where AI systems are increasingly opaque about data handling and aligned with corporate interests, IronClaw takes a different approach:
 
-See [`oci-genai/README.md`](oci-genai/README.md) for full documentation.
+- **Your data stays yours** - All information is stored locally, encrypted, and never leaves your control
+- **Transparency by design** - Open source, auditable, no hidden telemetry or data harvesting
+- **Self-expanding capabilities** - Build new tools on the fly without waiting for vendor updates
+- **Defense in depth** - Multiple security layers protect against prompt injection and data exfiltration
 
-## Oracle Schema
+IronClaw is the AI assistant you can actually trust with your personal and professional life.
 
-| Table | Purpose | Key Feature |
-|---|---|---|
-| IRON_META | Schema version | Single row per agent |
-| IRON_CONVERSATIONS | Chat conversations | UUID PK, metadata CLOB |
-| IRON_MESSAGES | Conversation messages | FK cascade delete |
-| IRON_JOBS | Agent job tracking | Budget + cost tracking |
-| IRON_ACTIONS | Tool executions | Sequence ordering |
-| IRON_LLM_CALLS | LLM provider log | Token + cost tracking |
-| IRON_MEMORIES | Memory documents | Path-based workspace |
-| IRON_CHUNKS | Memory chunks | VECTOR(384) + COSINE index |
-| IRON_SANDBOX_JOBS | Sandbox execution | WASM isolation tracking |
-| IRON_JOB_EVENTS | Event audit log | IDENTITY sequence PK |
-| IRON_ROUTINES | Scheduled jobs | Cron/event/webhook triggers |
-| IRON_ROUTINE_RUNS | Execution history | Status + token tracking |
-| IRON_TOOL_FAILURES | Self-repair tracking | Failure count threshold |
-| IRON_SETTINGS | User settings | K-V store |
-| IRON_ESTIMATES | Cost estimation | Predicted vs actual |
+## Features
+
+### Security First
+
+- **WASM Sandbox** - Untrusted tools run in isolated WebAssembly containers with capability-based permissions
+- **Credential Protection** - Secrets are never exposed to tools; injected at the host boundary with leak detection
+- **Prompt Injection Defense** - Pattern detection, content sanitization, and policy enforcement
+- **Endpoint Allowlisting** - HTTP requests only to explicitly approved hosts and paths
+
+### Always Available
+
+- **Multi-channel** - REPL, HTTP webhooks, WASM channels (Telegram, Slack), and web gateway
+- **Docker Sandbox** - Isolated container execution with per-job tokens and orchestrator/worker pattern
+- **Web Gateway** - Browser UI with real-time SSE/WebSocket streaming
+- **Routines** - Cron schedules, event triggers, webhook handlers for background automation
+- **Heartbeat System** - Proactive background execution for monitoring and maintenance tasks
+- **Parallel Jobs** - Handle multiple requests concurrently with isolated contexts
+- **Self-repair** - Automatic detection and recovery of stuck operations
+
+### Self-Expanding
+
+- **Dynamic Tool Building** - Describe what you need, and IronClaw builds it as a WASM tool
+- **MCP Protocol** - Connect to Model Context Protocol servers for additional capabilities
+- **Plugin Architecture** - Drop in new WASM tools and channels without restarting
+
+### Persistent Memory
+
+- **Hybrid Search** - Full-text + vector search using Reciprocal Rank Fusion
+- **Workspace Filesystem** - Flexible path-based storage for notes, logs, and context
+- **Identity Files** - Maintain consistent personality and preferences across sessions
 
 ## Configuration
 
-```toml
-# ~/.ironoraclaw/config.toml
+`ironclaw onboard` is the primary configuration path. It writes Reborn state
+under `$HOME/.ironclaw/reborn` by default, stores the selected LLM credential
+in the encrypted local secret store, and preserves existing configuration when
+it is run again.
 
-[oracle]
-mode = "freepdb"           # "freepdb" for 26ai Free container (default) | "adb" for Autonomous DB (cloud)
-host = "localhost"
-port = 1521
-service = "FREEPDB1"
-user = "ironoraclaw"
-password = "IronOraClaw2026"  # pragma: allowlist secret
-onnx_model = "ALL_MINILM_L12_V2"
-agent_id = "default"
+Inspect the current setup with:
+
+```bash
+ironclaw status
+ironclaw models status
+ironclaw config list
 ```
 
-### Environment Variables
+To switch providers after onboarding, select the route and then store its API
+key using the hidden prompt:
 
-Oracle connection settings can also be configured via environment variables:
+```bash
+ironclaw models set-provider openai --model gpt-5-mini
+ironclaw config set openai.api_key
+```
 
-| Variable | Description | Default |
-|---|---|---|
-| `IRONORACLAW_ORACLE_HOST` | Database hostname | `localhost` |
-| `IRONORACLAW_ORACLE_PORT` | Listener port | `1521` |
-| `IRONORACLAW_ORACLE_SERVICE` | Service name | `FREEPDB1` |
-| `IRONORACLAW_ORACLE_USER` | Database user | `ironoraclaw` |
-| `IRONORACLAW_ORACLE_PASSWORD` | Database password | -- |
-| `API_KEY` | LLM provider API key | -- |
-| `PROVIDER` | LLM provider name | `ollama` |
+Additional settings use the same command. For example:
+
+```bash
+ironclaw config set google.client_id YOUR_CLIENT_ID
+ironclaw config set google.client_secret
+ironclaw config set google.redirect_uri YOUR_REDIRECT_URI
+ironclaw config set webui.token --rotate
+```
+
+Secret values never accept a positional argument; IronClaw prompts for them
+without echoing the value. Channels such as Slack and Telegram have no
+configuration-file settings and no CLI enablement key: install the extension
+and complete its setup on the WebUI Extensions page, which is what makes the
+route serve.
+
+Configuration writes never restart the service automatically. Run
+`ironclaw service restart` after a change that affects the running service,
+and use `ironclaw config set --help` for the complete list of supported keys.
+
+## Security
+
+IronClaw implements defense in depth to protect your data and prevent misuse.
+
+### WASM Sandbox
+
+All untrusted tools run in isolated WebAssembly containers:
+
+- **Capability-based permissions** - Explicit opt-in for HTTP, secrets, tool invocation
+- **Endpoint allowlisting** - HTTP requests only to approved hosts/paths
+- **Credential injection** - Secrets injected at host boundary, never exposed to WASM code
+- **Leak detection** - Scans requests and responses for secret exfiltration attempts
+- **Rate limiting** - Per-tool request limits to prevent abuse
+- **Resource limits** - Memory, CPU, and execution time constraints
+
+```
+WASM ──► Allowlist ──► Leak Scan ──► Credential ──► Execute ──► Leak Scan ──► WASM
+         Validator     (request)     Injector       Request     (response)
+```
+
+### Prompt Injection Defense
+
+External content passes through multiple security layers:
+
+- Pattern-based detection of injection attempts
+- Content sanitization and escaping
+- Policy rules with severity levels (Block/Warn/Review/Sanitize)
+- Tool output wrapping for safe LLM context injection
+
+### Data Protection
+
+- All data stored locally in IronClaw's application state
+- Secrets encrypted with AES-256-GCM
+- No telemetry, analytics, or data sharing
+- Full audit log of all tool executions
 
 ## Architecture
 
 ```
-ironoraclaw
-  src/
-    db/
-      oracle/              # Oracle AI Database integration
-        connection.rs      # Connection pooling and lifecycle
-        schema.rs          # 15 IRON_* table DDL + ONNX model loading
-        conversations.rs   # Conversation + message persistence
-        jobs.rs            # Job tracking with budget/cost
-        workspace.rs       # Memory workspace with vector search
-        routines.rs        # Routine scheduling persistence
-        sandbox.rs         # WASM sandbox job tracking
-        settings.rs        # User settings K-V store
-        tool_failures.rs   # Self-repair failure tracking
-        time.rs            # Shared timestamp + vector-literal helpers
-        mod.rs             # Module exports
-    agent/                 # Agent runtime loop
-    cli/                   # CLI commands (setup-oracle, oracle-inspect)
-    sandbox/               # WASM sandbox runtime
-    channels/              # Multi-channel support (Telegram, Slack, etc.)
-    worker/                # Parallel job execution
-    orchestrator/          # Docker sandbox orchestration
-    safety/                # Prompt injection defense
-    workspace/             # Memory with hybrid search
-    ...
+┌────────────────────────────────────────────────────────────────┐
+│                          Channels                              │
+│  ┌──────┐  ┌──────┐   ┌─────────────┐  ┌─────────────┐         │
+│  │ REPL │  │ HTTP │   │WASM Channels│  │ Web Gateway │         │
+│  └──┬───┘  └──┬───┘   └──────┬──────┘  │ (SSE + WS)  │         │
+│     │         │              │         └──────┬──────┘         │
+│     └─────────┴──────────────┴────────────────┘                │
+│                              │                                 │
+│                    ┌─────────▼─────────┐                       │
+│                    │    Agent Loop     │  Intent routing       │
+│                    └────┬──────────┬───┘                       │
+│                         │          │                           │
+│              ┌──────────▼────┐  ┌──▼───────────────┐           │
+│              │  Scheduler    │  │ Routines Engine  │           │
+│              │(parallel jobs)│  │(cron, event, wh) │           │
+│              └──────┬────────┘  └────────┬─────────┘           │
+│                     │                    │                     │
+│       ┌─────────────┼────────────────────┘                     │
+│       │             │                                          │
+│   ┌───▼─────┐  ┌────▼────────────────┐                         │
+│   │ Local   │  │    Orchestrator     │                         │
+│   │Workers  │  │  ┌───────────────┐  │                         │
+│   │(in-proc)│  │  │ Docker Sandbox│  │                         │
+│   └───┬─────┘  │  │   Containers  │  │                         │
+│       │        │  │ ┌───────────┐ │  │                         │
+│       │        │  │ │Worker / CC│ │  │                         │
+│       │        │  │ └───────────┘ │  │                         │
+│       │        │  └───────────────┘  │                         │
+│       │        └─────────┬───────────┘                         │
+│       └──────────────────┤                                     │
+│                          │                                     │
+│              ┌───────────▼──────────┐                          │
+│              │    Tool Registry     │                          │
+│              │  Built-in, MCP, WASM │                          │
+│              └──────────────────────┘                          │
+└────────────────────────────────────────────────────────────────┘
 ```
 
-## Deploy to Oracle Cloud (One-Click)
+### Core Components
 
-[![Deploy to Oracle Cloud](https://oci-resourcemanager-plugin.plugins.oci.oraclecloud.com/latest/deploy-to-oracle-cloud.svg)](https://cloud.oracle.com/resourcemanager/stacks/create?zipUrl=https://github.com/jasperan/ironoraclaw/raw/main/deploy/oci/orm/ironoraclaw-orm.zip)
+| Component | Purpose |
+|-----------|---------|
+| **Agent Loop** | Main message handling and job coordination |
+| **Router** | Classifies user intent (command, query, task) |
+| **Scheduler** | Manages parallel job execution with priorities |
+| **Worker** | Executes jobs with LLM reasoning and tool calls |
+| **Orchestrator** | Container lifecycle, LLM proxying, per-job auth |
+| **Web Gateway** | Browser UI with chat, memory, jobs, logs, extensions, routines |
+| **Routines Engine** | Scheduled (cron) and reactive (event, webhook) background tasks |
+| **Workspace** | Persistent memory with hybrid search |
+| **Safety Layer** | Prompt injection defense and content sanitization |
 
-This deploys a fully configured IronOraClaw instance on OCI with:
-
-- **Oracle Linux 9** compute instance (ARM A1.Flex -- Always Free eligible)
-- **Ollama** with gemma3:270m model pre-installed
-- **Oracle AI Database 26ai Free** container by default (or optional Autonomous AI Database when toggled)
-- **IronOraClaw** built from source with Oracle schema initialized
-- **Gateway** running as a systemd service
-
-After deployment, check the Terraform outputs for your instance IP and run:
+## Usage
 
 ```bash
-# Watch setup progress (~10 min for Rust build + Oracle init)
-ssh opc@<instance-ip> -t 'tail -f /var/log/ironoraclaw-setup.log'
+# Check the background service and print the WebUI login link
+ironclaw status
 
-# Start chatting
-ssh opc@<instance-ip> -t ironoraclaw agent
+# Start an interactive terminal session
+ironclaw repl
 
-# Check gateway health
-curl http://<instance-ip>:42617/health
+# Run one turn
+ironclaw run --message "hello"
 ```
+
+## Development
+
+```bash
+# Format code
+cargo fmt
+
+# Lint
+cargo clippy --all --benches --tests --examples --all-features
+
+# Run tests
+createdb ironclaw_test
+cargo test
+
+# Run specific test
+cargo test test_name
+```
+
+- **Channels**: See [docs/channels/overview.mdx](docs/channels/overview.mdx) for setup of Telegram, Discord, and other channels.
+
+## Upstream heritage
+
+IronOraClaw tracks [nearai/ironclaw](https://github.com/nearai/ironclaw) `main` and re-applies the Oracle layer on each sync.
+
+### OpenClaw heritage
+
+IronClaw is a Rust reimplementation inspired by [OpenClaw](https://github.com/openclaw/openclaw). See [FEATURE_PARITY.md](FEATURE_PARITY.md) for the complete tracking matrix.
+
+Key differences:
+
+- **Rust vs TypeScript** - Native performance, memory safety, single binary
+- **WASM sandbox vs Docker** - Lightweight, capability-based security
+- **PostgreSQL vs SQLite** - Production-ready persistence
+- **Security-first design** - Multiple defense layers, credential protection
 
 ## Sister Projects
 
@@ -323,12 +397,17 @@ curl http://<instance-ip>:42617/health
 
 ## Credits
 
-- [IronClaw](https://github.com/nearai/ironclaw) -- the secure Rust AI assistant this project is forked from
-- [Oracle AI Database](https://www.oracle.com/database/) -- the exclusive storage backbone
+- [IronClaw](https://github.com/nearai/ironclaw) -- the secure Rust AI assistant this project is built on
+- [Oracle AI Database](https://www.oracle.com/database/) -- the durable storage backbone
 
 ## License
 
-MIT OR Apache-2.0
+Licensed under either of:
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT License ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
 
 ---
 

@@ -1,63 +1,94 @@
 ---
 paths:
-  - "src/db/**"
-  - "src/history/**"
+  - "crates/**/*.rs"
   - "migrations/**"
 ---
-# Database Rules
+# Reborn persistence rules
 
-Dual-backend persistence: PostgreSQL + libSQL/Turso. **All new persistence features must support both backends.**
+## One storage plane
 
-See `src/db/CLAUDE.md` for full schema, dialect differences, and libSQL limitations.
+New persistence uses the `RootFilesystem` mount catalog. Consumers receive a
+`ScopedFilesystem` and typed domain wrappers; they do not choose backends or
+maintain parallel backend-dispatch traits.
 
-## Adding a New Operation
+Read `crates/substrates/ironclaw_filesystem/CONTRACT.md` and the owning domain contract before
+changing storage. Re-verify the core surface with:
 
-1. Decide which sub-trait it belongs to (`ConversationStore`, `JobStore`, `SandboxStore`, `RoutineStore`, `ToolFailureStore`, `SettingsStore`, `WorkspaceStore`) or create a new one
-2. Add the async method signature to that sub-trait in `src/db/mod.rs`
-3. Implement in `src/db/postgres.rs` (delegate to `Store`/`Repository`)
-4. Implement in `src/db/libsql/<module>.rs` (use `self.connect().await?` per operation)
-5. Add migration if needed:
-   - PostgreSQL: new `migrations/VN__description.sql`
-   - libSQL: add `CREATE TABLE IF NOT EXISTS` to `libsql_migrations.rs`
-6. Test feature isolation:
-   ```bash
-   cargo check                                          # postgres (default)
-   cargo check --no-default-features --features libsql  # libsql only
-   cargo check --all-features                           # both
-   ```
+```bash
+rg -n "trait RootFilesystem|struct ScopedFilesystem|fn cas_update" crates/substrates/ironclaw_filesystem
+```
 
-## SQL Dialect Translation Checklist
+## Ownership
 
-When writing SQL for both backends, translate these types:
+- `ironclaw_filesystem` owns paths, mounts, containment, versions, and CAS.
+- Domain crates own record schemas, serialization, and invariants.
+- Composition chooses concrete backends and mounts them.
+- Product workflow consumes typed stores and never reaches through them to a
+  backend.
 
-| PostgreSQL | libSQL |
-|-----------|--------|
-| `UUID` | `TEXT` |
-| `TIMESTAMPTZ` | `TEXT` (ISO-8601, write with `fmt_ts()`, read with `get_ts()`) |
-| `JSONB` | `TEXT` (JSON string) |
-| `BOOLEAN` | `INTEGER` (0/1 -- use `get_i64(row, idx) != 0` to read) |
-| `NUMERIC` | `TEXT` (preserves `rust_decimal` precision) |
-| `TEXT[]` | `TEXT` (JSON-encoded array) |
-| `VECTOR` | `BLOB` (flexible dimensions; vector index dropped, brute-force search fallback) |
-| `jsonb_set(col, '{key}', val)` | `json_patch(col, '{"key": val}')` -- replaces top-level keys entirely, cannot do partial nested updates |
-| `DEFAULT NOW()` | `DEFAULT (datetime('now'))` |
-| `tsvector` + `ts_rank_cd` | FTS5 virtual table + sync triggers |
+Do not add a domain DTO or policy branch to the filesystem crate merely because
+it is persisted.
 
-## Schema Translation Beyond DDL
+## Adding a persistence operation
 
-Don't just translate `CREATE TABLE`. Also check:
-- **Indexes** -- diff `CREATE INDEX` statements between backends
-- **Seed data** -- check for `INSERT INTO` in migrations (e.g., `leak_detection_patterns`)
-- **Triggers** -- PostgreSQL functions vs SQLite triggers (no stored procs in SQLite)
+1. Identify the domain owner in `crates/AGENTS.md` and read its local contract.
+2. Define the typed operation and record shape in that domain crate.
+3. Use an existing scoped mount, or add a mount through the filesystem catalog
+   and composition wiring when the domain is genuinely new.
+4. Keep backend selection in composition. Domain stores do not branch on
+   PostgreSQL, libSQL, or local-filesystem configuration.
+5. Use `cas_update` for versioned filesystem mutation. Use a backend transaction
+   for a backend-native multi-statement invariant.
+6. Add contract tests at the public domain-operation or typed-wrapper seam, then
+   a production-composition test when mount selection, restart, or cross-domain
+   behavior is involved.
 
-## Transaction Safety
+Review flags:
 
-Multi-step operations (INSERT+INSERT, UPDATE+DELETE, read-modify-write) MUST be wrapped in a transaction. Ask: "If this crashes between step N and N+1, is the database consistent?" If not, wrap in a transaction. Applies to both backends.
+- a new `Store`/`Repository` trait whose only purpose is choosing a backend;
+- a consumer opening a concrete backend connection;
+- a typed store accepting `RootFilesystem` when `ScopedFilesystem` is enough;
+- a write that reads a version and later overwrites without CAS;
+- a per-record async mutex held across filesystem/backend I/O.
 
-## libSQL Connection Model
+## Atomicity and concurrency
 
-`LibSqlBackend::connect()` creates a fresh connection per operation with `PRAGMA busy_timeout = 5000`. This is intentional -- no pool exists. Never hold connections open across `await` points. Satellite stores (`LibSqlSecretsStore`, `LibSqlWasmToolStore`) receive `Arc<LibSqlDatabase>` via `shared_db()` and call `.connect()` themselves -- never pass a live `Connection`.
+Every read-modify-write uses the shared bounded CAS update path. Do not hold a
+process-local mutex across backend I/O: it cannot coordinate multiple processes
+and can convoy the runtime. Multi-record invariants require an owning domain
+operation with an explicit failure and recovery contract.
 
-## Fix the Pattern, Not the Instance
+Backend-native stores that perform multiple SQL statements (`INSERT` plus
+`INSERT`, `UPDATE` plus `DELETE`, or read-then-write) must wrap the full invariant
+in one transaction. Sequential awaited calls are not atomic. Where both
+PostgreSQL and libSQL implementations exist, test the same commit/rollback and
+concurrency behavior through a shared conformance suite.
 
-When fixing a bug in one backend's SQL, always grep for the same pattern in the other. A fix to `postgres.rs` that doesn't also fix `libsql/jobs.rs` is half a fix. Same applies to satellite stores.
+Persisted state must remain reconstructible after interruption. Test conflict,
+retry exhaustion, restart, and partial-failure behavior at the public
+domain-operation or typed-wrapper seam.
+
+## Backend parity
+
+When a domain explicitly supports multiple durable backends, keep behavioral
+parity for ordering, uniqueness, timestamps, indexes, transactions, and error
+classification. Put adversarial parity cases in a shared conformance suite
+instead of copying tests per implementation.
+
+Parity is behavioral, not merely schema-shaped. Compare uniqueness and indexes,
+timestamp precision and ordering, JSON/enum serialization, transaction rollback,
+concurrent-writer outcomes, seed/default records, migration replay, and error
+classification. When fixing one implementation, search its peers and the shared
+conformance suite for the same pattern.
+
+## Data safety
+
+Never silently discard model output, audit events, transcripts, or user data.
+Destructive operations require an explicit product contract, authorization, and
+tests for scope isolation. Storage errors must retain their server-side cause
+while returning a sanitized boundary error.
+
+Cache eviction is not durable deletion. A cache miss reloads from the owning
+store. Retention or deletion features require explicit tenant/user scope,
+auditable evidence, restart-safe behavior, and tests proving unrelated records
+survive.

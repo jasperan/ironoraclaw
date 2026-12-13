@@ -7,7 +7,7 @@ exec > >(tee -a /var/log/ironoraclaw-setup.log) 2>&1
 echo "=== IronOraClaw setup started at $(date) ==="
 
 ORACLE_MODE="${ORACLE_MODE:-freepdb}"
-ORACLE_PWD="${ORACLE_PWD:-IronOraClaw2026}"
+ORACLE_PWD="${ORACLE_PWD:?ORACLE_PWD must be provided by the stack (cloud-init)}"
 ADB_DSN="${ADB_DSN:-}"
 ADB_WALLET_BASE64="${ADB_WALLET_BASE64:-}"
 
@@ -44,143 +44,92 @@ echo "Ollama ready with llama3.2"
 
 # -- 4. Build IronOraClaw --
 echo "--- Building IronOraClaw ---"
+# Source builds also need Node.js 22 + pnpm for the WebUI bundle.
+dnf module enable -y nodejs:22 && dnf install -y nodejs
+corepack enable pnpm
 git clone https://github.com/jasperan/ironoraclaw.git /opt/ironoraclaw
 cd /opt/ironoraclaw
-# Set Oracle Instant Client paths for the oracle crate build
 export ORACLE_HOME=/usr/lib/oracle/23/client64
 export LD_LIBRARY_PATH="${ORACLE_HOME}/lib:${LD_LIBRARY_PATH:-}"
-cargo build --release --features oracle
-cp target/release/ironoraclaw /usr/local/bin/ironoraclaw
-chmod +x /usr/local/bin/ironoraclaw
+cargo build --release -p ironclaw
+# The binary keeps upstream's name; `ironoraclaw` is an alias.
+install -m 0755 target/release/ironclaw /usr/local/bin/ironclaw
+ln -sf /usr/local/bin/ironclaw /usr/local/bin/ironoraclaw
 ironoraclaw --version || true
 
-# -- 5. Initialize config --
-echo "--- Initializing config ---"
-export HOME=/home/opc
-CONFIG_DIR="/home/opc/.ironoraclaw"
-CONFIG_FILE="${CONFIG_DIR}/config.toml"
-mkdir -p "$CONFIG_DIR"
-chown opc:opc "$CONFIG_DIR"
-
-# Write base config with Ollama provider
-cat > "$CONFIG_FILE" <<'TOMLEOF'
-default_provider = "ollama"
-default_model = "llama3.2"
-default_temperature = 0.7
-
-[memory]
-backend = "oracle"
-auto_save = true
-embedding_provider = "oracle-onnx"
-embedding_dimensions = 384
-vector_weight = 0.7
-keyword_weight = 0.3
-min_relevance_score = 0.3
-
-[agent]
-max_tool_iterations = 10
-max_history_messages = 50
-
-[gateway]
-port = 8080
-host = "[::]"
-allow_public_bind = true
-TOMLEOF
-chown opc:opc "$CONFIG_FILE"
-
-# -- 6. Oracle Database Setup --
-echo "--- Setting up Oracle Database (mode: $ORACLE_MODE) ---"
+# -- 5. Oracle AI Database --
+echo "--- Setting up Oracle AI Database (mode: $ORACLE_MODE) ---"
+ENV_FILE=/etc/ironoraclaw.env
+install -m 0600 /dev/null "$ENV_FILE"
 
 if [ "$ORACLE_MODE" = "freepdb" ]; then
-  # Pull and start Oracle AI Database 26ai Free container (default backend)
   docker pull container-registry.oracle.com/database/free:latest
   docker run -d --name oracle-free \
-    -p 1521:1521 \
+    -p 127.0.0.1:1521:1521 \
     -e ORACLE_PWD="$ORACLE_PWD" \
     -e ORACLE_CHARACTERSET=AL32UTF8 \
     -v oracle-data:/opt/oracle/oradata \
     --restart unless-stopped \
     container-registry.oracle.com/database/free:latest
 
-  echo "Waiting for Oracle DB to be ready..."
-  TIMEOUT=300
+  echo "Waiting for Oracle AI Database to be ready..."
+  TIMEOUT=600
   ELAPSED=0
   while ! docker logs oracle-free 2>&1 | grep -q "DATABASE IS READY"; do
     sleep 10
     ELAPSED=$((ELAPSED + 10))
     echo "  Waiting... ${ELAPSED}s"
     if [ "$ELAPSED" -ge "$TIMEOUT" ]; then
-      echo "ERROR: Oracle DB timed out after ${TIMEOUT}s"
+      echo "ERROR: Oracle AI Database timed out after ${TIMEOUT}s"
       docker logs oracle-free --tail 50
       exit 1
     fi
   done
-  echo "Oracle DB is ready"
 
-  # Create ironoraclaw user
-  docker exec oracle-free sqlplus -S "sys/${ORACLE_PWD}@localhost:1521/FREEPDB1 as sysdba" <<SQL || true
-WHENEVER SQLERROR CONTINUE
-CREATE USER ironoraclaw IDENTIFIED BY "${ORACLE_PWD}"
-  DEFAULT TABLESPACE users QUOTA UNLIMITED ON users;
-GRANT CONNECT, RESOURCE, DB_DEVELOPER_ROLE TO ironoraclaw;
-GRANT CREATE MINING MODEL TO ironoraclaw;
-EXIT;
-SQL
+  # ASSM tablespace (VECTOR columns need it) + application user.
+  ORACLE_PWD="$ORACLE_PWD" ORACLE_CONTAINER=oracle-free ./scripts/setup-oracle.sh
 
-  # Append Oracle config for freepdb mode
-  cat >> "$CONFIG_FILE" <<TOMLEOF
-
-[oracle]
-mode = "freepdb"
-host = "localhost"
-port = 1521
-service = "FREEPDB1"
-user = "ironoraclaw"
-password = "${ORACLE_PWD}"
-onnx_model = "ALL_MINILM_L12_V2"
-agent_id = "default"
-max_connections = 5
-TOMLEOF
+  cat > "$ENV_FILE" <<ENVEOF
+DATABASE_BACKEND=oracle
+IRONORACLAW_ORACLE_HOST=localhost
+IRONORACLAW_ORACLE_PORT=1521
+IRONORACLAW_ORACLE_SERVICE=FREEPDB1
+IRONORACLAW_ORACLE_USER=ironoraclaw
+IRONORACLAW_ORACLE_PASSWORD=${ORACLE_PWD}
+ENVEOF
 
 elif [ "$ORACLE_MODE" = "adb" ]; then
-  # Autonomous AI Database mode (optional cloud backend) - wallet and DSN provided by Terraform
+  # Autonomous AI Database: wallet and DSN provided by Terraform.
+  WALLET_DIR="/home/opc/.ironoraclaw/wallet"
   if [ -n "$ADB_WALLET_BASE64" ]; then
-    WALLET_DIR="/home/opc/.ironoraclaw/wallet"
     mkdir -p "$WALLET_DIR"
     echo "$ADB_WALLET_BASE64" | base64 -d > "$WALLET_DIR/wallet.zip"
-    cd "$WALLET_DIR" && unzip -o wallet.zip && cd -
+    (cd "$WALLET_DIR" && unzip -o wallet.zip)
     chown -R opc:opc "$WALLET_DIR"
   fi
-
-  cat >> "$CONFIG_FILE" <<TOMLEOF
-
-[oracle]
-mode = "adb"
-wallet_path = "${WALLET_DIR:-}"
-service = "${ADB_DSN}"
-user = "ironoraclaw"
-password = "${ORACLE_PWD}"
-onnx_model = "ALL_MINILM_L12_V2"
-agent_id = "default"
-max_connections = 5
-TOMLEOF
+  cat > "$ENV_FILE" <<ENVEOF
+DATABASE_BACKEND=oracle
+IRONORACLAW_ORACLE_DSN=${ADB_DSN}
+IRONORACLAW_ORACLE_USER=ironoraclaw
+IRONORACLAW_ORACLE_PASSWORD=${ORACLE_PWD}
+TNS_ADMIN=${WALLET_DIR}
+ENVEOF
 fi
 
-chown opc:opc "$CONFIG_FILE"
+cat >> "$ENV_FILE" <<'ENVEOF'
+LLM_BACKEND=ollama
+OLLAMA_MODEL=llama3.2
+IRONCLAW_REBORN_SERVE_HOST=0.0.0.0
+IRONCLAW_REBORN_SERVE_PORT=8080
+ENVEOF
 
-# -- 7. Initialize Oracle schema --
-echo "--- Running setup-oracle ---"
-sudo -u opc bash -c "export ORACLE_HOME=/usr/lib/oracle/23/client64 && export LD_LIBRARY_PATH=${ORACLE_HOME}/lib && /usr/local/bin/ironoraclaw setup-oracle"
-
-# -- 8. Run onboard --
-echo "--- Running onboard ---"
-sudo -u opc bash -c "export ORACLE_HOME=/usr/lib/oracle/23/client64 && export LD_LIBRARY_PATH=${ORACLE_HOME}/lib && /usr/local/bin/ironoraclaw onboard" <<< "n" || true
-
-# -- 9. Install and start gateway systemd service --
-echo "--- Installing gateway service ---"
-cat > /etc/systemd/system/ironoraclaw-gateway.service <<'UNIT'
+# -- 6. Install and start the serve systemd service --
+# The schema (filesystem, events, triggers, vector index) is created by the
+# runtime on first start; no separate migration step.
+echo "--- Installing ironoraclaw service ---"
+cat > /etc/systemd/system/ironoraclaw.service <<'UNIT'
 [Unit]
-Description=IronOraClaw Gateway
+Description=IronOraClaw (IronClaw on Oracle AI Database)
 After=network-online.target docker.service ollama.service
 Wants=network-online.target
 
@@ -188,9 +137,9 @@ Wants=network-online.target
 Type=simple
 User=opc
 Environment=HOME=/home/opc
-Environment=ORACLE_HOME=/usr/lib/oracle/23/client64
 Environment=LD_LIBRARY_PATH=/usr/lib/oracle/23/client64/lib
-ExecStart=/usr/local/bin/ironoraclaw gateway
+EnvironmentFile=/etc/ironoraclaw.env
+ExecStart=/usr/local/bin/ironoraclaw serve
 Restart=on-failure
 RestartSec=10
 
@@ -199,8 +148,8 @@ WantedBy=multi-user.target
 UNIT
 
 systemctl daemon-reload
-systemctl enable --now ironoraclaw-gateway
+systemctl enable --now ironoraclaw
 
-# -- 10. Done --
+# -- 7. Done --
 echo "=== IronOraClaw setup completed at $(date) ==="
 touch /var/log/ironoraclaw-setup-complete

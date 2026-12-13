@@ -1,74 +1,43 @@
-# IronOraClaw Docker Compose
+# Local development only — do NOT use these credentials in production.
 #
-# Default backend: Oracle AI Database 26ai Free container
-# For managed cloud deployment, use the "Deploy to Oracle Cloud" button in README.
-#
-# Quick start:
-#   1. Copy .env.example to .env and configure
-#   2. Run: docker compose up -d
-#   3. Wait for Oracle AI Database 26ai Free to become healthy (~2 minutes)
-#
-# For more info: https://github.com/jasperan/ironoraclaw
-
+# IronOraClaw: `docker compose up oracle-db -d` starts Oracle AI Database Free
+# (FREEPDB1 on 127.0.0.1:1521); then run `ORACLE_PWD=... scripts/setup-oracle.sh`
+# to create the ASSM tablespace and the `ironoraclaw` user, and start the
+# runtime with DATABASE_BACKEND=oracle (see .env.example).
 services:
   oracle-db:
-    # Oracle AI Database 26ai Free — the exclusive storage backend
     image: container-registry.oracle.com/database/free:latest-lite
     container_name: ironoraclaw-oracle
-    restart: unless-stopped
-    environment:
-      ORACLE_PWD: ${ORACLE_PWD:-IronOraClaw2026}
-      ORACLE_CHARACTERSET: AL32UTF8
     ports:
-      - "1521:1521"
+      - "127.0.0.1:1521:1521"
+    environment:
+      ORACLE_PWD: ${ORACLE_PWD:-IronOraClaw2026}  # dev-only, change for any non-local deployment
+      ORACLE_CHARACTERSET: AL32UTF8
     volumes:
       - oracle-data:/opt/oracle/oradata
     healthcheck:
-      test: ["CMD-SHELL", "echo 'SELECT 1 FROM DUAL;' | sqlplus -s sys/$${ORACLE_PWD}@localhost:1521/FREEPDB1 as sysdba || exit 1"]
+      test: ["CMD-SHELL", "echo 'SELECT 1 FROM DUAL;' | sqlplus -s system/$${ORACLE_PWD}@localhost:1521/FREEPDB1 || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 20
       start_period: 120s
-    deploy:
-      resources:
-        limits:
-          cpus: '4'
-          memory: 4G
-        reservations:
-          cpus: '1'
-          memory: 2G
 
-  ironoraclaw:
-    build: .
-    container_name: ironoraclaw
-    restart: unless-stopped
-    depends_on:
-      oracle-db:
-        condition: service_healthy
-    environment:
-      - DATABASE_BACKEND=oracle
-      - IRONORACLAW_ORACLE_HOST=oracle-db
-      - IRONORACLAW_ORACLE_PORT=1521
-      - IRONORACLAW_ORACLE_SERVICE=FREEPDB1
-      - IRONORACLAW_ORACLE_USER=ironoraclaw
-      - IRONORACLAW_ORACLE_PASSWORD=${ORACLE_PWD:-IronOraClaw2026}
-      - LLM_BACKEND=${LLM_BACKEND:-ollama}
-      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen3.5:35b-a3b}
-      - IRONCLAW_ALLOW_PUBLIC_BIND=true
+  postgres:
+    image: pgvector/pgvector:pg16
     ports:
-      - "${GATEWAY_PORT:-8080}:8080"
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_DB: ironclaw
+      POSTGRES_USER: ironclaw
+      POSTGRES_PASSWORD: ironclaw  # dev-only, change for any non-local deployment
     volumes:
-      - ironoraclaw-data:/ironoraclaw-data
-    deploy:
-      resources:
-        limits:
-          cpus: '2'
-          memory: 2G
-        reservations:
-          cpus: '0.5'
-          memory: 512M
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ironclaw"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
 volumes:
   oracle-data:
-  ironoraclaw-data:
+  pgdata:

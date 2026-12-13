@@ -3,7 +3,8 @@ set -euo pipefail
 
 # ============================================================
 # ironoraclaw — One-Command Installer
-# IronOraClaw is a fork of IronClaw that replaces ALL storage backends with Oracle AI Database as the
+# IronOraClaw is IronClaw (Reborn) with Oracle AI Database as the durable
+# storage plane: filesystem, events, triggers, FTS and vector search.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/jasperan/ironoraclaw/main/install.sh | bash
@@ -36,7 +37,7 @@ print_banner() {
     echo ""
     echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
     echo -e "${BOLD}  ironoraclaw${NC}"
-    echo -e "  IronOraClaw is a fork of IronClaw that replaces ALL storage backends with Oracle AI Database as the"
+    echo -e "  IronClaw agent runtime backed by Oracle AI Database"
     echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
     echo ""
 }
@@ -65,16 +66,17 @@ check_prereqs() {
 install_deps() {
     cd "$INSTALL_DIR"
     info "Building release binary (this may take a few minutes)..."
-    cargo build --release
+    cargo build --release -p ironclaw
     success "Build complete"
 
-    BIN_NAME=$(find target/release -maxdepth 1 -type f -executable ! -name '*.d' 2>/dev/null | head -1 | xargs -r basename)
-    if [ -n "$BIN_NAME" ]; then
-        LOCAL_BIN="${HOME}/.local/bin"
-        mkdir -p "$LOCAL_BIN"
-        cp "target/release/$BIN_NAME" "$LOCAL_BIN/" && \
-            success "Installed to $LOCAL_BIN/$BIN_NAME" || true
-    fi
+    # The shipping binary keeps upstream's name (`ironclaw`) because the
+    # release, Docker and smoke-test lanes pin it; `ironoraclaw` is installed
+    # as a symlink so both names work.
+    LOCAL_BIN="${HOME}/.local/bin"
+    mkdir -p "$LOCAL_BIN"
+    cp "target/release/ironclaw" "$LOCAL_BIN/ironclaw"
+    ln -sf "$LOCAL_BIN/ironclaw" "$LOCAL_BIN/ironoraclaw"
+    success "Installed $LOCAL_BIN/ironclaw (alias: ironoraclaw)"
 }
 
 main() {
@@ -92,8 +94,9 @@ print_done() {
     echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
     echo ""
     echo -e "  ${BOLD}Location:${NC}  $INSTALL_DIR"
-    echo -e "  ${BOLD}Binary:${NC}   $INSTALL_DIR/target/release/"
-    echo -e "  ${BOLD}Docker:${NC}   cd $INSTALL_DIR && docker compose up -d"
+    echo -e "  ${BOLD}Binary:${NC}   ~/.local/bin/ironoraclaw (-> ironclaw)"
+    echo -e "  ${BOLD}Oracle:${NC}   cd $INSTALL_DIR && ORACLE_PWD=... ./scripts/setup-oracle.sh"
+    echo -e "  ${BOLD}Run:${NC}      DATABASE_BACKEND=oracle IRONORACLAW_ORACLE_PASSWORD=... ironoraclaw serve"
     echo ""
 }
 

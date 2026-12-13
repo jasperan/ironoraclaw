@@ -3,26 +3,36 @@ unmaintained = "workspace"
 yanked = "deny"
 ignore = [
     # Pre-existing advisories — tracked for upgrade in separate PRs
-    # serde_yml unsound/unmaintained — direct dep, upgrade tracked separately
-    "RUSTSEC-2025-0068",
     # tokio-tar PAX header parsing — sandbox containers only
     "RUSTSEC-2025-0111",
-    # wasmtime fd_renumber host panic — WASIp1, mitigated by fuel limits
-    "RUSTSEC-2025-0046",
-    # wasmtime shared linear memory unsoundness — no shared memory in our guests
-    "RUSTSEC-2025-0118",
-    # wasmtime guest-controlled resource exhaustion — mitigated by fuel/memory limits
-    "RUSTSEC-2026-0020",
-    # wasmtime wasi:http/types.fields panic — mitigated by fuel limits
-    "RUSTSEC-2026-0021",
-    # rustls-webpki CRL distributionPoint matching — 0.102.8 pinned by libsql transitive dep
+    # rustls-webpki advisories — 0.102.8 remains pinned by a libsql 0.9.30 transitive dep
+    # (via rustls 0.22 → hyper-rustls 0.25); keep ignored until that pin is gone.
+    # RUSTSEC-2026-0104: panic on empty `onlySomeReasons` BIT STRING during CRL parsing.
+    # We do not use CRLs, and the advisory explicitly notes apps that don't parse CRLs
+    # are unaffected. Same transitive pin as 0049/0098/0099 — tracked with them.
     "RUSTSEC-2026-0049",
+    "RUSTSEC-2026-0098",
+    "RUSTSEC-2026-0099",
+    "RUSTSEC-2026-0104",
+    # h2 unbounded empty DATA frames — h2 0.4 is patched in Cargo.lock, but
+    # libsql 0.9.30 still pins tonic/hyper to h2 0.3.27. The advisory provides
+    # no patched 0.3.x release, so keep the legacy line ignored until libsql's
+    # transport stack can move to h2 >=0.4.16.
+    "RUSTSEC-2026-0258",
+    # rsa Marvin timing side-channel — test-only dependency used to mint
+    # throwaway local OIDC JWT fixtures; no production network-observable
+    # private-key operation is exposed by this dependency.
+    "RUSTSEC-2023-0071",
 ]
 
 [licenses]
 version = 2
+private = { ignore = true }
 allow = [
     "MIT",
+    # MIT-0 (MIT No Attribution) is strictly more permissive than MIT —
+    # required by `jsonschema` (used for workspace document schema validation).
+    "MIT-0",
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
@@ -44,9 +54,17 @@ unused-allowed-license = "allow"
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# monty (Pydantic's embedded Python) is git-only (not on crates.io),
+# so it inherently lacks a version constraint. Allow path-dep wildcards.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+allow-git = [
+    # Monty (Pydantic's embedded Python interpreter) — not yet on crates.io.
+    # Pulls in ruff_* crates from samuelcolvin/ruff at a pinned revision.
+    "https://github.com/pydantic/monty.git",
+    "https://github.com/samuelcolvin/ruff.git",
+]

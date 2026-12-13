@@ -9,7 +9,970 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Expose the configured embedding provider through the web gateway's OpenAI-compatible `/v1/embeddings` endpoint.
+- IronOraClaw: Oracle AI Database storage backend for the local runtime
+  (`DATABASE_BACKEND=oracle`, `IRONORACLAW_ORACLE_*`, or `[storage] backend =
+  "oracle"`): `OracleRootFilesystem` (CAS records, events, sequences,
+  transactions, full-text and `VECTOR_DISTANCE` search), `OracleTriggerRepository`,
+  and the Oracle event-store arm.
+
+## [1.3.0] - 2026-08-19
+
+Stable promotion of `1.3.0-rc.2`, including the upgrade and container fixes
+validated in RC2 and the complete RC1 scope below.
+
+### Fixed in 1.3.0-rc.2
+
+- Upgrades from 1.2 now accept and preserve the released extension
+  `activation_state` field instead of crash-looping during startup.
+- The canonical Reborn runtime image again supports opt-in, public-key-only
+  worker SSH on port 2222 while running IronClaw as an unprivileged user.
+
+### Added
+
+- **Per-user model preferences.** Each user picks their own model from WebUI
+  settings, the CLI, or chat commands, and the choice follows them through
+  channel turns and inbound replay. Admins bound what is selectable with a
+  tenant-scoped model selection policy.
+- **Structured automations.** A scheduled trigger now carries a validated
+  execution contract — prompt spec, execution policy, required skills — checked
+  by a fail-closed preflight at creation instead of a free-form prompt string,
+  and unattended runs get their own protocol. A deterministic no-result
+  sentinel lets a run that has nothing to report finish silently instead of
+  delivering filler.
+- **Document editing.** Structural edits to `.docx`, `.xlsx`, and `.pptx`
+  files, and PDF rendering from HTML.
+- **Telegram linked devices.** Pair a personal Telegram account with the bot
+  channel so the agent can read your conversations and act as you through the
+  standard messaging operations. Reads are live against Telegram's own servers
+  — there is no local mirror, retention policy, or search index of the account
+  — while message content a run actually reads is retained in that run's
+  transcript like any other tool result.
+- **The full Slack messaging vocabulary.** Eight more standard operations —
+  edit message, delete message, add reaction, remove reaction, open DM, get
+  message, resolve user, list members — complete the core surface.
+- **Ranked memory recall.** Retrieval ranks by relevance instead of requiring
+  every term of the question to appear in the saved fact, so a differently
+  worded question still finds it, and broken memory is visibly different from
+  empty memory. Memory-save guidance ships with an always-on `MEMORY.md` prompt
+  lane.
+- **Opt-in parallel tool batches** in the agent loop.
+- Explicit Anthropic `cache_control` prompt-cache breakpoints on both
+  transports.
+- A shared WebUI search field, and per-field help text on admin extension
+  configuration forms alongside a rewritten channel setup guide.
+
+### Changed
+
+- **Substantially fewer database writes per turn.** Capability invocation state
+  persists at gate and terminal edges only; runtime milestone events, thread
+  index touches, message lookup indexes, trigger and outbound state, and
+  process heartbeats all coalesce or fold into existing rows.
+- Turn execution runs on prepared-context ("unbound") turns behind one accept
+  door, replacing the kernel binding-ref path.
+- Channel ingress is normalized once, with reply split from delivery.
+- The public documentation site deploys from a `docs-live` branch that stable
+  releases move, so published docs describe the released binary rather than
+  unreleased `main`.
+
+### Fixed
+
+- Context-window eviction compacts instead of discarding: the accepted task and
+  any steering survive the eviction.
+- Lease expiry recovers safe runs instead of failing them, and the journal
+  heartbeat pool is isolated.
+- An unavailable capability call is repaired instead of aborting the run, and
+  repeated-call detection is advisory rather than fatal.
+- Model-bound secrets are redacted without rejecting the turn.
+- Telegram sticker and voice attachments no longer brick the channel, and the
+  2FA gate on migrated data centers is recognized and says where the login code
+  arrives.
+- Extension cards and install results report what actually happened; bundled
+  MCP state refreshes after auth; hosted MCP OAuth supports origin-scoped
+  servers.
+- WebUI: SSE reconnect storms are bounded, long conversation titles reveal on
+  hover, exposed-route copy is localized, and a failed tool call reads as a
+  subtle badge instead of a loud summary.
+- The resource governor keeps retrying through a full libSQL writer attempt
+  instead of surfacing the contention as a failure, and libSQL write-lane
+  starvation no longer cascades through it: the delta journal gets its own
+  bounded write lane, congestion is distinguished from storage damage so a
+  contended write replays instead of invalidating the authority, and stale
+  reservations are swept rather than leaking as permanent `Active` holds.
+
+### Removed
+
+- Retired WebUI surfaces: the standalone missions page, the routines surface,
+  admin analytics placeholders, and project mission placeholders.
+- Retired IronLoop network settings.
+
+## [1.2.0] - 2026-08-13
+
+Stable promotion of `1.2.0-rc.3`, including the fixes validated in RC2 and
+RC3 and the complete RC1 feature set below.
+
+### Fixed in 1.2.0-rc.3
+
+- The runtime container image now installs `curl`, so in-container HTTP
+  healthchecks can execute. Orchestrators probe the worker with
+  `curl -fsS http://localhost:3000/`; the image shipped no HTTP client, so the
+  probe could never run, the container was never marked healthy, and the deploy
+  timed out into `error` while the listener served 200s throughout.
+
+### Fixed in 1.2.0-rc.2
+
+- Windows first-start filesystem publication now uses native atomic rename
+  semantics instead of hard links and tolerates unsupported directory syncs.
+- Release smoke runs preserve the Windows account identity required to secure
+  the standalone secrets key, isolate workspace state, and keep `icacls`
+  status output from contaminating machine-readable CLI JSON.
+
+### Added
+
+- **Slack channel context.** Pinging the bot at the top level of a channel
+  gives the run recent channel history as context (last 30 messages); pinging
+  inside a thread gives it that whole thread (up to 100 replies). Context is
+  fetched host-side with the bot token (`channels:history` scope; missing
+  scopes degrade to no context), and is framed to the model as untrusted
+  quoted channel content, never as instructions. Telegram has no equivalent —
+  the Bot API cannot read history — so Telegram context is the conversation
+  the bot has itself processed.
+- `can_reply_in_threads` channel presentation flag declaring each channel's
+  reply placement: Slack (`true`) replies in a thread rooted on the pinged
+  message; Telegram (`false`) replies as an anchored quote of it.
+
+### Changed
+
+- **Add the bot to a channel and it just works.** Shared-conversation
+  admission is presence-based: any Slack channel or Telegram group the bot
+  has been added to is served, with no allowlist and nothing to configure
+  (the `slack_allowed_channels` / `telegram_allowed_channels` settings are
+  gone). Channels whose actor identity is not per-user still never serve
+  shared conversations.
+- **Shared conversations are genuinely shared — and every run still acts as
+  its invoker.** A Slack thread (each top-level ping roots its own) or a
+  Telegram group/topic is ONE continuous conversation that every paired
+  participant shares: anyone can follow up on what someone else started.
+  Each message still runs as the person who sent it — their identity,
+  memory, settings, and approval gates — never as a configured subject or
+  the operator (that mechanism is retired). Pre-existing shared threads
+  simply resume. Shared channels are no longer offered as per-user
+  notification delivery targets (DM targets are unchanged), and previously
+  stored shared-channel notification preferences fail closed at resolution.
+- **Unpaired users get pointed the right way, in place.** An unpaired user
+  who pings the bot in a shared conversation gets the connect notice as a
+  reply anchored on their own message (threaded in Slack, quoted in
+  Telegram), throttled per conversation — instead of silence or running as
+  someone else. DMs keep their existing connect prompt.
+- **Every parked gate is announced, on both delivery lanes.** Gate prompts are
+  keyed by their gate ref in the live conversation lane and the background
+  automation lane alike, so a run that parks on several approval/auth gates
+  announces each one instead of collapsing into the first prompt's delivery
+  identity. One deploy-boundary note: a gate prompt delivered but not yet
+  acknowledged when this version deploys re-announces once (its durable
+  delivery identity changed shape).
+
+### Removed
+
+- All shared-channel admin-configuration fields: the `slack_shared_subject_user_id`
+  and `slack_subject_routes` subject fields AND the `slack_allowed_channels` /
+  `telegram_allowed_channels` allowlists. Shared-channel admission is now
+  presence-based — there is nothing to configure, and adding the bot to a
+  channel is what admits it (see "Changed" above). Saved values for any of
+  these retired handles are inert, and new saves fail closed as unknown fields.
+
+## [1.1.0-rc.1] - 2026-08-03
+
+First release candidate since 1.0.0. The headline work is extension reach —
+registering arbitrary hosted MCP servers, installing from IronHub deep links,
+durable file attachments that cross channels, and Slack `/ironclaw` slash
+commands — plus a broad pass on making failures legible: to the model, which
+now gets told what to do next instead of an opaque stop, and to the user, who
+gets localized, actionable errors instead of silent dead ends.
+
+**Upgrading from 1.0.0.** No migration steps. Extension lifecycle state moved
+to a normalized on-disk shape; rows written by 1.0.0 keep deserializing. The
+one behavioral removal is the `/webhooks/slack/events` compatibility alias
+(see Removed).
+
+### Added
+
+- **Custom MCP servers.** Register a hosted MCP server from the WebUI and use
+  its tools like any other extension: discovery accepts bounded
+  OpenAPI-derived tool catalogs within the manifest's declared tool budget,
+  auth is resolved during registration, and the registered tools are exposed
+  to the model.
+- **IronHub install flow.** Install extensions from an IronHub deep link,
+  including private manifest sources, through a register/install gateway.
+- **Attachments.** Durable cross-channel file flows: a file sent on one
+  channel stays retrievable from the others and from the WebUI.
+- **Slack slash commands.** Native `/ironclaw` commands in Slack, backed by a
+  role-filtered command palette in the WebUI and role gating on admin command
+  actions.
+- **Memory as an extension.** The memory provider is modeled as a userland
+  extension with a host-managed lifecycle and a contract built around declared
+  capabilities, so a provider advertises what it can actually do instead of
+  being assumed uniform.
+- **Sandbox lane (opt-in, partly unwired).** A `RuntimeKind::Sandbox` runtime
+  lane with credential reuse, leaf-scoped mount containment, per-user sandbox
+  identity primitives, and a credential placeholder registry. Docker-connect
+  retry, the egress allowlist, and shell limits ship unwired in this release.
+- **Trigger poller on production-shaped runtimes** (opt-in), and the SSO/admin
+  identity resolver wired into those runtimes.
+- **QA run artifacts.** Caller-scoped run and full-thread artifact export,
+  gated off by default, plus a regression promotion loop for the test suite.
+- **`BENCHMARKING_MODE`.** An opt-in system-prompt addendum for unattended
+  evaluation runs.
+
+### Changed
+
+- **Extension persistence:** normalize filesystem-backed extension lifecycle
+  state into typed installation (with the embedded, hash-pinned manifest
+  definition), user-membership, and credential-binding records with bounded
+  CAS updates, a CAS-protected mutation lease for membership and removal
+  transitions, `removed_at` soft-removal tombstones, legacy aggregate
+  compatibility views, and restart repair. Retires the per-installation
+  diagnostic health snapshot: it was always `healthy`, never read, and never
+  surfaced, while the host's activation record already owns extension failure
+  state. Rows written by the previous release keep deserializing.
+- **Model failures now carry a next step.** Every termination path — no
+  progress, iteration limit, disabled capability, denied call, provider error
+  — tells the model what would unlock the call instead of stopping opaquely.
+- **WebUI performance:** route-level code splitting, deferred Markdown and
+  syntax highlighting during chat streaming, optimized embedded static-asset
+  delivery, and pagination for the sidebar thread list, admin users list, and
+  older logs.
+- **Shared WebUI controls:** a common settings `Switch`, a shared
+  `ConfirmDialog` replacing native browser confirmations, and normalized
+  control typography.
+
+### Fixed
+
+- **libSQL prefix queries scanned the whole table:** record reads, subtree
+  deletes, and FTS backfill matched descendants with `path LIKE ? ESCAPE '!'`,
+  which cannot use the primary key, so every one of them scanned all of
+  `root_filesystem_entries`. Their cost therefore grew with the total size of
+  the database — threads, turns, memory, events — rather than with what the
+  caller asked for. They now use the same `path >= ? AND path < ?` bounds the
+  Postgres backend and libSQL's own `list_dir` already used, so each seeks the
+  path index. Measured end-to-end on a 200k-row database:
+  `/api/webchat/v2/extensions` 260ms -> 28ms and `.../extensions/registry`
+  380ms -> 20ms. This is what made the hosted Extensions page take seconds and
+  left removed extensions on screen until a manual refresh: the page's
+  post-removal refetch was aborted before the server answered.
+
+- **Extension list issued a query per installation:** normalizing the
+  aggregate into child rows made `list_installations` read each installation's
+  membership and credential-binding rows separately, costing `1 + 2N` round
+  trips. Both child collections are now read once and joined in memory (`3`
+  queries regardless of installation count).
+
+- **Agent-loop termination recovery:** tell the model when no-progress or the
+  iteration limit would otherwise stop a run, preserve that one-shot warning
+  across checkpoints, and allow one normal capability-enabled recovery turn
+  before taking the existing typed failure path.
+- **Recoverable capability errors:** carry the complete producer-scrubbed cause
+  through the bounded model diagnostic channel, including path-shaped context,
+  and emit an explicit fallback when a runtime supplies no usable detail.
+- **Skill selection:** instruct the model to review visible skills before
+  answering and clarify that `skill_activate` loads full instructions for
+  relevant skills selected by exact listed name.
+- **Model recovery:** preserve typed, sanitized context-overflow,
+  content-filter, and invalid-output recovery controls across checkpoints so a
+  restarted turn can still ask the model to recover without exposing provider
+  diagnostics or granting an unbounded retry budget.
+- **Generic channel pairing:** accept command-wrapped proof codes only through
+  bounded manifest-declared prefixes; Telegram now declares `/start`, while
+  undeclared commands remain ordinary inbound messages.
+- **Extension OAuth authorization:** resolve provider, account label, and
+  scopes from the installed extension's manifest requirement instead of
+  accepting browser-selected credential authority; after OAuth, retry only
+  internal caller-scoped readiness until the extension is active, without a
+  second provider exchange or public activation step.
+- **Hosted MCP discovery:** accept bounded OpenAPI-derived tool catalogs within
+  the manifest's declared tool budget, reject malformed catalogs atomically,
+  and never publish bundled static declarations as a fallback for failed live
+  discovery.
+- **Channel delivery:** consume durable turn-lifecycle events through the
+  generic, source-route-revalidating coordinator so OAuth-delayed final replies
+  return to Slack, Telegram, and future channels without a polling watcher.
+- **Automation delivery:** honor each trigger's creator-selected outbound
+  target at fire time instead of silently falling back to the user-wide
+  default.
+- **Telegram automation delivery:** expose paired Telegram DMs through the
+  generic outbound-target registry so creator-selected routine results resolve
+  and deliver through the shipping Telegram channel.
+- **Channel removal:** revoke caller-owned OAuth or proof-code pairing state
+  through the shared lifecycle before deleting any channel installation, so
+  removing Telegram, Slack, or a future channel unpairs it on every surface.
+- **One authorization per vendor account:** authorizing a vendor now covers
+  every installed extension sharing that account, instead of re-prompting per
+  extension. Token response scopes are trusted over the OAuth redirect echo.
+- **Extension package roots** are persisted rather than fabricated on load, so
+  a stale or partial catalog entry no longer takes down startup.
+- **Tool disclosure** is narrowed by the caller's allow-set, closing three
+  paths that leaked tool definitions the caller was not granted.
+- **Provider errors are classified correctly:** rate limits are no longer read
+  as auth failures, a missing model is not retried, adapters report the
+  provider's real finish reason, and the runner stops silently retrying
+  model-stage failures that cannot succeed.
+- **Context overflow and compaction:** secret matches are redacted during
+  compaction and a run recovers from context overflow instead of terminating.
+- **libSQL durability:** writers are serialized, cancelled transactions and
+  interrupted history migrations recover, and transient writer contention no
+  longer surfaces as a failed run.
+- **Panic and cancellation safety** on the run path, plus bounded
+  deterministic gateway failures so a wedged model stage cannot hang a turn.
+- **WebUI streaming and navigation:** smooth streaming with preserved model
+  phases, route state and workspace-tree state preserved across SPA
+  navigation, viewport preserved while loading older messages, message actions
+  kept visible, and active run state preserved when cancellation fails.
+- **WebUI correctness and a11y:** localized chat/extension/OAuth failure
+  messages, surfaced admin user-management failures, recovery from transient
+  session checks, focus trapping in the extension configuration modal, no
+  crash on admin configuration paste, pairing prompts rendered without a text
+  input, tool-permission selection retained while saving, always-allow reset
+  when the approval gate changes, and authenticated previews for workspace
+  file links.
+- **Automations** inherit the implicit source channel target, and the
+  outbound delivery-target registry is caller-scoped structurally rather than
+  by convention.
+- **Skills:** the model is told to review the available skills before
+  answering.
+- **`ironclaw service`:** the generated systemd unit no longer quotes
+  `WorkingDirectory=`.
+- **Projects** show only API-backed data instead of placeholder rows.
+
+### Performance
+
+- **Hosted Postgres API capacity** regressed by the row-native process journal
+  is recovered.
+- **Durable turn-event reads** are served by an indexed scope+cursor query
+  instead of a scan.
+
+### Removed
+
+- **Slack compatibility route:** retire the one-release
+  `/webhooks/slack/events` forwarding alias. Slack Event Subscriptions must use
+  `/webhooks/extensions/slack/events`; generic product-auth OAuth callbacks are
+  unchanged.
+
+## [1.0.0] - 2026-07-27
+
+First stable release of a rearchitected IronClaw. This is not an increment on
+the 0.29.x line — it is a ground-up rebuild of the agent runtime, storage,
+extension host, and web UI.
+
+**The `ironclaw` binary is the rearchitected CLI.** The v1 monolith builds as
+the `ironclaw-legacy` binary and is not published; 1.0.0 publishes the new
+`ironclaw` binary only.
+
+### This is not an in-place upgrade from 0.29.x
+
+There is no migration for v1 config, databases, settings, or secrets, and
+installing 1.0.0 does not touch your existing v1 data. Treat it as a fresh
+install: point `IRONCLAW_REBORN_HOME` at a new directory, run
+`ironclaw onboard`, and reconnect your providers and channels. Do not point it
+at a v1 data directory.
+
+### What ships
+
+- **Platforms.** Seven targets — macOS (Apple Silicon, Intel), Linux
+  (`x86_64`/`aarch64`, gnu and static musl), and Windows (`x86_64`), with shell,
+  PowerShell, and MSI installers.
+- **Guided setup.** `ironclaw onboard` provisions the config, the encrypted
+  credential store, an LLM provider (interactive key entry with a live probe),
+  a WebUI login token, and — on macOS and Linux — the background service. The
+  credential store's master key is provisioned in the OS keychain when one is
+  available, falling back to a locally cached key file otherwise.
+- **Model providers.** 26 providers in the built-in catalog, including NEAR AI,
+  OpenAI, Anthropic, Gemini, Bedrock, Ollama, OpenRouter, Groq, DeepSeek, and
+  any OpenAI-compatible endpoint. Manage routes with `ironclaw models`.
+- **Web UI.** `ironclaw serve` starts the WebChat v2 interface with the frontend
+  embedded in the binary — no separate asset deploy. Chat, extensions,
+  automations, settings, and admin surfaces are served from root-level routes.
+- **Extensions.** Twelve first-party extensions ship embedded and install
+  without a network fetch: GitHub, Gmail, Google Calendar, Docs, Drive, Sheets,
+  Slides, Notion, NEAR AI MCP, Slack, Telegram, and web access. Manage them with
+  `ironclaw extension` or the WebUI registry.
+- **Channels.** Slack and Telegram, both configured from the WebUI; Slack
+  connects per user through OAuth, Telegram through a per-user pairing code.
+- **Runtime.** Skills, scheduled and triggered automations, subagents, workspace
+  memory, and trace capture.
+- **Storage.** File-backed libSQL by default, so a stock install needs no
+  external database; PostgreSQL is opt-in via `[storage]`.
+- **Service management.** `ironclaw service install|start|stop|restart|status|uninstall`
+  runs the binary as a launchd user agent (macOS) or systemd user unit (Linux).
+
+### Known limitations
+
+- `ironclaw channels list`, `hooks list`, and `logs` appear in `--help` but
+  return an explicit "not implemented yet" error.
+- `mcp`, `memory`, `pairing`, `import`, and `login` subcommands from v1 have no
+  equivalent in this release; MCP servers and memory are reached through
+  extensions and the WebUI instead.
+- `onboard --import-history` parses but does nothing.
+- `skills` is list-only from the CLI.
+- `extension` and `skills` work out of the box: `ironclaw onboard` defaults to
+  the `local-dev` profile, where both are fully supported (as under
+  `local-dev-yolo`, `hosted-single-tenant`, and `hosted-single-tenant-volume`).
+  Only operators who explicitly choose `production` or `migration-dry-run`
+  hit a clear error instead.
+
+Please report problems at https://github.com/nearai/ironclaw/issues — include
+`ironclaw status --json` output.
+
+The itemized changes since 1.0.0-rc.1 follow; see the 1.0.0-rc.1 entry below for
+everything that landed between 0.29.1 and the release candidate.
+
+### Fixed
+
+- *(webui)* restore SSE streams across navigation, so chat keeps streaming when
+  the user moves between WebUI routes mid-turn ([#6425](https://github.com/nearai/ironclaw/pull/6425)).
+- *(webui)* stop the WebChat "Disconnected" lockout caused by rate-limit budget
+  exhaustion and navigation-race SSE thrash ([#6592](https://github.com/nearai/ironclaw/pull/6592)).
+
+### CI / Release
+
+- *(release)* update the Reborn Dockerfile and make the Reborn Docker image
+  buildable ([#6612](https://github.com/nearai/ironclaw/pull/6612)).
+- *(ci)* run the full Reborn test and E2E gates on `release-fix-*` pull-request
+  branches ([#6537](https://github.com/nearai/ironclaw/pull/6537)).
+
+## [1.0.0-rc.1] - 2026-07-20
+
+First release candidate of a rearchitected IronClaw. This is not an increment
+on the 0.29.x line — it is a ground-up rebuild of the agent runtime, storage,
+extension host, and web UI.
+
+**The `ironclaw` binary is now the rearchitected CLI.** The v1 monolith now
+builds as the `ironclaw-legacy` binary and is no longer published; 1.0.0-rc.1
+publishes the new `ironclaw` binary only.
+
+### This is not an in-place upgrade from 0.29.x
+
+There is no migration for v1 config, databases, settings, or secrets, and
+installing 1.0.0-rc.1 does not touch your existing v1 data. Treat it as a
+fresh install: point `IRONCLAW_REBORN_HOME` at a new directory, run
+`ironclaw onboard`, and reconnect your providers and channels. Do not point
+it at a v1 data directory.
+
+### What ships
+
+- **Platforms.** Seven targets — macOS (Apple Silicon, Intel), Linux
+  (`x86_64`/`aarch64`, gnu and static musl), and Windows (`x86_64`), with shell,
+  PowerShell, and MSI installers.
+- **Guided setup.** `ironclaw onboard` provisions the config, the encrypted
+  credential store, an LLM provider (interactive key entry with a live probe),
+  a WebUI login token, and — on macOS and Linux — the background service. The
+  credential store's master key is provisioned in the OS keychain when one is
+  available, falling back to a locally cached key file otherwise.
+- **Model providers.** 26 providers in the built-in catalog, including NEAR AI,
+  OpenAI, Anthropic, Gemini, Bedrock, Ollama, OpenRouter, Groq, DeepSeek, and
+  any OpenAI-compatible endpoint. Manage routes with `ironclaw models`.
+- **Web UI.** `ironclaw serve` starts the WebChat v2 interface with the frontend
+  embedded in the binary — no separate asset deploy. Chat, extensions,
+  automations, settings, and admin surfaces are served from root-level routes.
+- **Extensions.** Twelve first-party extensions ship embedded and install
+  without a network fetch: GitHub, Gmail, Google Calendar, Docs, Drive, Sheets,
+  Slides, Notion, NEAR AI MCP, Slack, Telegram, and web access. Manage them with
+  `ironclaw extension` or the WebUI registry.
+- **Channels.** Slack and Telegram, both configured from the WebUI; Slack
+  connects per user through OAuth, Telegram through a per-user pairing code.
+- **Runtime.** Skills, scheduled and triggered automations, subagents, workspace
+  memory, and trace capture.
+- **Storage.** File-backed libSQL by default, so a stock install needs no
+  external database; PostgreSQL is opt-in via `[storage]`.
+- **Service management.** `ironclaw service install|start|stop|restart|status|uninstall`
+  runs the binary as a launchd user agent (macOS) or systemd user unit (Linux).
+
+### Known limitations
+
+- `ironclaw channels list`, `hooks list`, and `logs` appear in `--help` but
+  return an explicit "not implemented yet" error.
+- `mcp`, `memory`, `pairing`, `import`, and `login` subcommands from v1 have no
+  equivalent in this release; MCP servers and memory are reached through
+  extensions and the WebUI instead.
+- `onboard --import-history` parses but does nothing.
+- `skills` is list-only from the CLI.
+- `extension` and `skills` work out of the box: `ironclaw onboard` defaults to
+  the `local-dev` profile, where both are fully supported (as under
+  `local-dev-yolo`, `hosted-single-tenant`, and `hosted-single-tenant-volume`).
+  Only operators who explicitly choose `production` or `migration-dry-run`
+  hit a clear error instead.
+
+Please report problems at https://github.com/nearai/ironclaw/issues — include
+`ironclaw status --json` output.
+
+The itemized changes since 0.29.1 follow.
+
+### Added
+
+- *(reborn)* automations and `trigger_list` now surface why a scheduled trigger is currently held (approval/auth/in-progress) and how many scheduled occurrences elapsed while held ([#5886](https://github.com/nearai/ironclaw/issues/5886)).
+- *(reborn)* `ironclaw service install`/`start`/`stop`/`restart`/`status`/`uninstall` manage the standalone Reborn binary as an OS-native service (launchd user agent on macOS, systemd user unit on Linux), with a webui-token-file fallback for `serve` and atomic install with rollback on failure.
+
+### Fixed
+
+- *(reborn)* OAuth setup flows survive service restarts and replica hand-offs: the setup-lane PKCE verifier is stored durably per flow (secret store, flow-scoped TTL) instead of only process-locally, terminal callback outcomes discard it, and lifecycle cleanup drops verifiers for canceled flows eagerly.
+- *(reborn)* `ironclaw serve` rejects populated legacy `[slack]` setup fields at startup with a pointer to the WebUI extensions page instead of silently ignoring them (`[slack].enabled` alone stays tolerated).
+- *(reborn)* route Rig-backed model calls through provider streaming for WebUI v2 runs, cover delayed/broken/cancelled/transient mock LLM behavior in served E2E tests, and verify failed runs can retry after a transient checkpoint-state outage, including failures before the first checkpoint.
+- *(reborn)* activating an extension whose OAuth provider was never configured on the instance now fails immediately with the exact `ironclaw config set` commands and restart step, instead of parking an unresolvable auth gate ([#6335](https://github.com/nearai/ironclaw/issues/6335)).
+- *(reborn)* host-authored remediation text reaches the model intact again instead of degrading to "capability summary unavailable" ([#6335](https://github.com/nearai/ironclaw/issues/6335)).
+- *(webui-v2)* report settings imports with no supported entries as failures instead of showing a false success message ([#6179](https://github.com/nearai/ironclaw/issues/6179)).
+- *(filesystem)* make libSQL descendant listings seek through the path index instead of scanning the full root-filesystem table, preventing extension-readiness fan-out from stalling unrelated WebUI requests.
+- *(webui-v2)* expose per-user secret provisioning in Admin user details with write-only values, handle-only listings, and confirmed deletion ([#6118](https://github.com/nearai/ironclaw/issues/6118)).
+- *(webui-v2)* render the Extensions Registry as soon as catalog data arrives instead of holding the skeleton screen for slower installed-extension enrichment ([#6052](https://github.com/nearai/ironclaw/issues/6052)).
+- *(webui-v2)* submit the latest composer value when Enter follows input before React rerenders, avoiding intermittently dropped follow-up messages ([#6044](https://github.com/nearai/ironclaw/issues/6044)).
+- *(reborn)* recover the filesystem resource governor after transient libSQL writer contention without bypassing durable accounting, reject stale authority writes during recovery, and distinguish accounting outages from provider budget failures.
+- *(reborn)* `builtin.result_read` input errors now carry structured, model-visible input-error detail (field path, issue code, expected/received) with model-controlled echoes secret-redacted, and truncated previews of top-level JSON-array results report the array's `item_count` — persisted end-to-end through the observation validator ([#6059](https://github.com/nearai/ironclaw/pull/6059)).
+- *(reborn)* ride out transient model-provider outages with cancellation-aware availability retries, fail fast when no provider is configured, and preserve actionable shell/coding failure reasons for the model ([#5959](https://github.com/nearai/ironclaw/pull/5959)).
+- *(slack)* resolve known DM conversation IDs through an exact Slack lookup before encoding mentions, avoiding wrong-target posts when conversation lists are long or display names are ambiguous.
+- *(reborn)* add an explicit tenant extension-ownership migration that assigns every installed extension to every existing user, and clean up the departing user's external connection and personal credentials without tearing down the package for remaining users.
+- *(reborn)* make extension-scoped OAuth and explicit extension removal restart-safe and fenced: malformed callbacks now terminate durable flows, status reads are observational with an explicit reconciliation command, multi-credential activation waits without revoking completed credentials, Slack cleanup fences ingress before fallible identity deletion, and uninstall cleanup obligations survive catalog/package loss.
+- *(reborn)* allow `builtin.time` parse, convert, format, and diff operations to consume JSON numbers or numeric strings containing Unix seconds, integral Unix milliseconds, and fractional Slack timestamps in addition to ISO 8601 strings.
+
+### Changed
+
+- *(reborn-extensions)* every first-party integration (GitHub, Gmail, Google Calendar/Docs/Drive/Sheets/Slides, Notion, Slack, Telegram, Web Access) now ships as a self-contained module under `ironclaw_first_party_extensions::packages`, carrying its manifest/WASM embeds, onboarding copy, OAuth-setup credential, and host trust effects as opaque bundle data. Composition builds them via `bundled_packages()` and the built-in trust policy iterates the inventory generically — generic host code no longer names a concrete extension for package machinery (P7b, DEL-8 lane A).
+- *(reborn)* move product-neutral channel delivery into its own crate and make the Telegram host own its concrete state, setup-revision workflow, and trigger-delivery behavior while composition remains mount/registration-only ([#6159](https://github.com/nearai/ironclaw/pull/6159)).
+- *(webui-v2)* serve the Reborn WebUI from root-level browser routes, with temporary `/v2` compatibility redirects that preserve deep links and login query parameters; `/api/webchat/v2/*` remains unchanged ([#6142](https://github.com/nearai/ironclaw/issues/6142)).
+- *(reborn)* raise the default agent-loop runaway backstop from 256 to 1,024 iterations and the subagent ceiling from 16 to 256 ([#5959](https://github.com/nearai/ironclaw/pull/5959)).
+- *(reborn-cli)* document the standalone `config init` atomic-write dependency on `tempfile` and call out the default runner cadence change to 5s heartbeats / 200ms polling (down from 10s / 2s).
+- *(reborn)* expose runtime poll settings and document the standalone turn-runner cadence change for callers using `TurnRunnerSettings::default()`.
+- *(channels)* v1 Slack DM policy now defaults to `allowlist` (previously `pairing`); existing installs still configured with `dm_policy=pairing` fall through to `allowlist` as Slack relay pairing is retired ([#5604](https://github.com/nearai/ironclaw/pull/5604)).
+- *(reborn-cli)* **Breaking:** `ironclaw serve` now rejects the legacy `[slack]` config fields (`installation_id`, `team_id`, `api_app_id`, `slack_user_id`, `user_id`, `shared_subject_user_id`, `signing_secret_env`, `bot_token_env`, `channel_routes`). Slack bot credentials and routing are configured from the WebUI channel setup page; per-user identity comes only from Slack OAuth. `[slack].enabled` / `IRONCLAW_REBORN_SLACK_ENABLED` still gate whether the channel mounts ([#5604](https://github.com/nearai/ironclaw/pull/5604)).
+- *(reborn-extensions)* the credential-authority type is now `VendorId` end-to-end (renamed from `ProviderId` / `RuntimeCredentialAccountProviderId`); stored vendor id strings are unchanged and the persisted wire field stays `provider`. Extension manifests adopt schema `reborn.extension_manifest.v3` (explicit `[channel]` and `[auth.<vendor>]` sections); the v2 reader still parses and normalizes old manifests into the same resolved model (P1, MAN-11/MAN-2).
+- *(reborn)* outbound delivery is unified behind a single host-owned delivery coordinator — the sole delivery-state writer; channel adapters render and send through `ChannelAdapter::deliver` with no store access, and there is no direct product send path (P5, OUT-1/OUT-4).
+
+### CI / Release
+
+- *(release)* publish the canonical Reborn `ironclaw` package from `ironclaw-v*` tags with cargo-dist across seven OS/CPU targets, including archives, checksums, shell and PowerShell installers, and MSI, while excluding legacy v1, WASM, Docker, npm publishing, and the old registry-update/announcement path ([#6160](https://github.com/nearai/ironclaw/issues/6160)).
+
+### Removed
+
+- *(reborn)* retire the `ProductAdapter` trait and its `ironclaw_wasm_product_adapters` host-runtime crate as a consolidation; the live external-protocol contract is `ChannelAdapter`, onto which ProductAdapter's conformance and outbound-delivery suites were ported unweakened (P7b, DEL-5). The `*_v2` adapter crates were renamed to `*_extension` (DEL-2).
+- *(channels)* remove the v1 `pairing_approve` builtin tool and the generic `channel_connection_resume` machinery as part of retiring Slack relay pairing; existing Slack pairing users reconnect via OAuth (Telegram/WASM self-service pairing via the pairing endpoints is unaffected) ([#5604](https://github.com/nearai/ironclaw/pull/5604)).
+- *(reborn-auth)* delete the per-vendor auth machinery — the provider-string multiplexor, `HostOAuthProviderSpec` and the per-vendor provider specs, the per-vendor gate providers/registries, and the Slack/Google serve branches — in favor of one recipe-driven `ironclaw_auth::AuthEngine` (`oauth2_code` + `api_key`). All five current vendors (Slack, Google, Notion, GitHub, NEAR AI) are expressed as manifest recipes with no per-vendor code path in the engine and no auth trait in the extension ABI (P3, AUTH-1/AUTH-16).
+
+## [0.29.1](https://github.com/nearai/ironclaw/compare/ironclaw-v0.29.0...ironclaw-v0.29.1) - 2026-06-04
+
+### Added
+
+- *(web)* plumb temperature through Responses API ([#3641](https://github.com/nearai/ironclaw/pull/3641))
+
+### Fixed
+
+- *(engine)* scope v1 history for channel conversations ([#4320](https://github.com/nearai/ironclaw/pull/4320))
+
+### CI / Release
+
+- *(release)* add WeCom release artifact ([#4107](https://github.com/nearai/ironclaw/pull/4107))
+- *(ci)* track `nearai/benchmarks` at `main` instead of pinning ([#4217](https://github.com/nearai/ironclaw/pull/4217))
+- *(ci)* grant `id-token: write` to unblock nearai-bench reusable workflow ([#4220](https://github.com/nearai/ironclaw/pull/4220))
+- *(ci)* scope `id-token: write` to the nearai-bench job ([#4221](https://github.com/nearai/ironclaw/pull/4221))
+
+## [0.29.0](https://github.com/nearai/ironclaw/compare/ironclaw-v0.28.2...ironclaw-v0.29.0) - 2026-05-26
+
+### Added
+
+- *(channels)* add WeCom channel ([#2394](https://github.com/nearai/ironclaw/pull/2394))
+- *(web)* support externally-provided tools in Responses API ([#3122](https://github.com/nearai/ironclaw/pull/3122))
+- *(gateway)* add logs download button ([#3588](https://github.com/nearai/ironclaw/pull/3588))
+- *(tui)* add Ctrl-S log download from the Logs tab ([#3658](https://github.com/nearai/ironclaw/pull/3658))
+- *(engine)* add `IRONCLAW_DISABLE_CODEACT` flag for disabling v2 CodeAct ([#3665](https://github.com/nearai/ironclaw/pull/3665))
+
+### Fixed
+
+- *(markdown)* avoid converting emphasis inside generated Slack angle links ([#3532](https://github.com/nearai/ironclaw/pull/3532))
+- *(web)* restore NEAR AI API Key and Fetch Models in configure UI ([#3742](https://github.com/nearai/ironclaw/pull/3742))
+
+### Changed
+
+- *(embeddings)* extract embeddings into `ironclaw_embeddings` crate ([#3739](https://github.com/nearai/ironclaw/pull/3739))
+- *(deps)* bump dependencies to address security advisories ([#3719](https://github.com/nearai/ironclaw/pull/3719))
+- *(deps)* update Wasmtime to clear cargo-deny advisory ([#4028](https://github.com/nearai/ironclaw/pull/4028))
+
+### CI / Release
+
+- *(canary)* improve live canary counts, chat-install probe, and strict xfails ([#3682](https://github.com/nearai/ironclaw/pull/3682))
+- *(ci)* add `/benchmark` slash-command dispatcher ([#3808](https://github.com/nearai/ironclaw/pull/3808))
+- *(ci)* grant `pull-requests: write` for `/benchmark` reactions endpoint ([#3835](https://github.com/nearai/ironclaw/pull/3835))
+- *(ci)* post benchmark "started" comment with dispatcher run link ([#3836](https://github.com/nearai/ironclaw/pull/3836))
+
+### Documentation
+
+- *(api)* document the Responses API end-to-end ([#3709](https://github.com/nearai/ironclaw/pull/3709))
+
+## [0.28.2](https://github.com/nearai/ironclaw/compare/ironclaw-v0.28.1...ironclaw-v0.28.2) - 2026-05-14
+
+### Fixed
+
+- *(extensions)* restore chat-driven `tool_install` + fix double-invoke + auto-approve footgun ([#3559](https://github.com/nearai/ironclaw/pull/3559))
+
+### Changed
+
+- *(llm)* hide provider-specific auth, model fetch, and embeddings config behind facades ([#3416](https://github.com/nearai/ironclaw/pull/3416))
+
+### Tests
+
+- *(e2e)* unxfail two auth-matrix tests now that contracts match ([#3589](https://github.com/nearai/ironclaw/pull/3589))
+- *(e2e)* make Skills lifecycle deterministic ([#3309](https://github.com/nearai/ironclaw/pull/3309))
+
+## [0.28.1](https://github.com/nearai/ironclaw/compare/ironclaw-v0.28.0...ironclaw-v0.28.1) - 2026-05-11
+
+### Added
+
+- *(channels)* add `pairing_approve` tool for Slack binding via chat ([#3396](https://github.com/nearai/ironclaw/pull/3396))
+- *(channels)* add WeChat registry artifact metadata ([#3386](https://github.com/nearai/ironclaw/pull/3386))
+- *(common)* describe paths and platform helpers in crate description ([#3498](https://github.com/nearai/ironclaw/pull/3498))
+
+### Fixed
+
+- *(web)* bug bash — restart modal recovery, approval clarity, http defaults ([#3364](https://github.com/nearai/ironclaw/pull/3364))
+- *(bridge)* bypass agent-loop mpsc for inline-await Approval gates ([#3365](https://github.com/nearai/ironclaw/pull/3365))
+- *(missions)* auto-resume paused missions after gate resolution ([#3366](https://github.com/nearai/ironclaw/pull/3366))
+- *(workspace)* multi-tenant memory isolation ([#3374](https://github.com/nearai/ironclaw/pull/3374))
+- *(auth)* tighten Telegram pairing UX and OAuth-failure recovery ([#3381](https://github.com/nearai/ironclaw/pull/3381))
+- *(web)* isolate cross-tenant SSE/WS status events and thread access ([#3390](https://github.com/nearai/ironclaw/pull/3390))
+- *(channels)* activate WASM channels on headless servers ([#3233](https://github.com/nearai/ironclaw/pull/3233))
+
+### Changed
+
+- *(llm)* extract multi-provider integration into ironclaw_llm crate ([#3387](https://github.com/nearai/ironclaw/pull/3387))
+
+### CI / Release
+
+- *(canary)* seed github_token_scopes companion in auth-live-seeded ([#3384](https://github.com/nearai/ironclaw/pull/3384))
+
+### Tests
+
+- *(e2e)* restore auth and approval coverage ([#3430](https://github.com/nearai/ironclaw/pull/3430))
+- *(e2e)* avoid REPL auth retry race ([#3437](https://github.com/nearai/ironclaw/pull/3437))
+
+## [0.28.0](https://github.com/nearai/ironclaw/compare/ironclaw-v0.27.0...ironclaw-v0.28.0) - 2026-05-07
+
+### Added
+
+- *(reborn)* land the reborn-integration substrate on `main`, introducing host foundation crates, capability host, runtime dispatcher, process lifecycle, filesystem, secrets, network, and extension manifest registry boundaries
+- *(reborn)* add WIT-compatible WASM tool runtime ([#3097](https://github.com/nearai/ironclaw/pull/3097))
+- *(reborn)* add host runtime contract facade and services graph ([#3095](https://github.com/nearai/ironclaw/pull/3095), [#3126](https://github.com/nearai/ironclaw/pull/3126))
+- *(reborn)* add memory document storage boundary and search/plugin seams ([#3078](https://github.com/nearai/ironclaw/pull/3078), [#3079](https://github.com/nearai/ironclaw/pull/3079))
+- *(reborn)* add prompt write safety policy ([#3167](https://github.com/nearai/ironclaw/pull/3167))
+- *(reborn)* route WASM and MCP HTTP through shared egress ([#3123](https://github.com/nearai/ironclaw/pull/3123), [#3142](https://github.com/nearai/ironclaw/pull/3142))
+- *(reborn)* add host-controlled trust-class policy engine ([#3043](https://github.com/nearai/ironclaw/pull/3043))
+- *(channels)* add WeChat channel ([#1666](https://github.com/nearai/ironclaw/pull/1666))
+- *(channels)* add multi-tenant relay channel with per-user identity resolution ([#3253](https://github.com/nearai/ironclaw/pull/3253))
+- *(llm)* enable thinking for Ollama via default additional params ([#2372](https://github.com/nearai/ironclaw/pull/2372))
+
+### Fixed
+
+- *(llm)* route DeepSeek, Gemini, and OpenRouter through dedicated rig-core clients ([#3326](https://github.com/nearai/ironclaw/pull/3326))
+- *(config)* keep startup LLM fallback in-memory only ([#3324](https://github.com/nearai/ironclaw/pull/3324))
+- *(engine)* inline gate await for Tier 0 and Tier 1 Approval gates ([#3157](https://github.com/nearai/ironclaw/pull/3157))
+- *(engine,web)* suppress restart-recovery noise on Projects tab; retry empty hydration on SSE open ([#3328](https://github.com/nearai/ironclaw/pull/3328))
+- *(bridge)* coerce engine action params per schema ([#3197](https://github.com/nearai/ironclaw/pull/3197))
+- *(bridge)* `mission_*` tools accept name; resolves #2583 ([#3155](https://github.com/nearai/ironclaw/pull/3155))
+- *(libsql)* parse scientific notation cost aggregates ([#3297](https://github.com/nearai/ironclaw/pull/3297))
+- *(reborn)* harden capability approval lifecycle ([#3111](https://github.com/nearai/ironclaw/pull/3111))
+- *(reborn)* harden edge-case contracts and runtime network policy handoff ([#3165](https://github.com/nearai/ironclaw/pull/3165))
+
+### Changed
+
+- *(common)* clarify crate-level doc wording and align package description ([#3370](https://github.com/nearai/ironclaw/pull/3370), [#3372](https://github.com/nearai/ironclaw/pull/3372))
+
+### CI / Release
+
+- cut over workflows for main merge queue ([#3104](https://github.com/nearai/ironclaw/pull/3104))
+- build ironclaw docker image with staging tag from main branch ([#3301](https://github.com/nearai/ironclaw/pull/3301))
+- *(release)* bump cargo-dist to 0.31.0 to fix installer ([#3172](https://github.com/nearai/ironclaw/pull/3172))
+- add deterministic nightly deep checks and full browser suite nightly ([#3261](https://github.com/nearai/ironclaw/pull/3261), [#3262](https://github.com/nearai/ironclaw/pull/3262))
+- add nightly failure issue alerts ([#3293](https://github.com/nearai/ironclaw/pull/3293))
+
+### Docs
+
+- refresh feature parity against OpenClaw 2026.3.11–2026.4.30 ([#3310](https://github.com/nearai/ironclaw/pull/3310))
+- promote database and configuration pages from drafts to live; fix wrong defaults; expand variable reference
+
+### Tests
+
+- *(reborn)* add phase 1 integration coverage, host runtime vertical gates, and CapabilityHost integration coverage
+- *(e2e)* add dedicated reborn e2e gate and stabilize coverage suite
+
+## [0.27.0](https://github.com/nearai/ironclaw/compare/ironclaw-v0.26.0...ironclaw-v0.27.0) - 2026-04-29
+
+### Added
+
+- *(engine-v2)* add canonical capability status vocabulary for the v2 runtime contract ([#2825](https://github.com/nearai/ironclaw/pull/2825))
+- *(engine-v2)* centralize action-vs-capability surface policy across the prompt, runtime, bridge projection, and tool surface ([#2827](https://github.com/nearai/ironclaw/pull/2827))
+- *(bridge)* project 3 previously dropped engine events into AppEvents for gateway/runtime consumers ([#2797](https://github.com/nearai/ironclaw/pull/2797))
+- *(bridge)* project 7 additional engine events into AppEvents, expanding runtime event visibility ([#2844](https://github.com/nearai/ironclaw/pull/2844))
+- *(debug-panel)* expand Activity tab coverage for CodeAct execution, warnings, and richer event display ([#2850](https://github.com/nearai/ironclaw/pull/2850))
+- *(missions)* redesign the Missions overview surface with richer mission dossiers and project/thread context ([#2894](https://github.com/nearai/ironclaw/pull/2894))
+- *(credentials)* add path-based credential matching for per-endpoint auth and route the credential scope through WASM tools, HTTP tools, and sandbox proxy policy ([#2168](https://github.com/nearai/ironclaw/pull/2168))
+- *(engine)* add short-title support for v2 threads so sidebars and thread lists can display concise labels ([#2776](https://github.com/nearai/ironclaw/pull/2776))
+- *(tooling)* add fork support to the GitHub tool ([#2139](https://github.com/nearai/ironclaw/pull/2139))
+- *(canary)* add canary reporting for live workflow coverage ([#2874](https://github.com/nearai/ironclaw/pull/2874))
+
+### Fixed
+
+- *(auth)* prevent OAuth URL parameter truncation in callback and launch flows ([#2746](https://github.com/nearai/ironclaw/pull/2746))
+- *(auth)* harden error boundaries, TEE secrets, pairing, auth rehydration, and related bug-bash failures ([#2753](https://github.com/nearai/ironclaw/pull/2753))
+- *(bridge)* surface latent WASM provider actions to the LLM instead of hiding available provider affordances ([#2891](https://github.com/nearai/ironclaw/pull/2891))
+- *(bridge)* fix restart approval floor handling so restart requests keep the correct permission baseline ([#2978](https://github.com/nearai/ironclaw/pull/2978))
+- *(engine)* recover flattened tool calls in the v2 adapter path ([#2757](https://github.com/nearai/ironclaw/pull/2757))
+- *(engine)* stop failed missions from respawning after terminal failure ([#2760](https://github.com/nearai/ironclaw/pull/2760))
+- *(engine)* enforce real tool use for stop, pause, and cancel commands ([#2814](https://github.com/nearai/ironclaw/pull/2814))
+- *(engine)* make mission `threads_today` reset with timezone-aware boundaries ([#2989](https://github.com/nearai/ironclaw/pull/2989))
+- *(engine)* centralize tool permission defaults to avoid drift between projection and execution paths ([#3041](https://github.com/nearai/ironclaw/pull/3041))
+- *(gateway)* serve Responses API routes under the `/api/v1/` prefix ([#2748](https://github.com/nearai/ironclaw/pull/2748))
+- *(gateway)* use conversation-only chat sidebar state and remove non-conversation entries from chat history navigation ([#2867](https://github.com/nearai/ironclaw/pull/2867))
+- *(gateway)* resolve empty "Fetch available models" results for NEAR AI in settings ([#2890](https://github.com/nearai/ironclaw/pull/2890))
+- *(gateway)* drop `plan_update` and `approval_needed` SSE events that do not carry a thread id ([#2986](https://github.com/nearai/ironclaw/pull/2986))
+- *(gateway)* keep the Routines tab visible after engine v1 to v2 upgrades ([#2992](https://github.com/nearai/ironclaw/pull/2992))
+- *(gateway)* surface the NEAR AI session token to the configure UI ([#3014](https://github.com/nearai/ironclaw/pull/3014))
+- *(llm)* shape tool schemas correctly for NEAR AI provider compatibility ([#2951](https://github.com/nearai/ironclaw/pull/2951))
+- *(llm/config)* harden model provider configuration across web and CLI paths ([#2572](https://github.com/nearai/ironclaw/pull/2572))
+- *(tools)* fix v2 `tool_info` action inventory lookup ([#2994](https://github.com/nearai/ironclaw/pull/2994))
+- *(tools)* make available actions callable-only for providers blocked from executing unavailable tools ([#2868](https://github.com/nearai/ironclaw/pull/2868))
+- *(wasm)* remove the stale 10M fuel limit from settings databases and align libSQL migrations ([#2851](https://github.com/nearai/ironclaw/pull/2851))
+- *(cli)* fix `-m` handling so it does not quit unexpectedly ([#2150](https://github.com/nearai/ironclaw/pull/2150))
+- *(release)* correct the staged `ironclaw` version after a bad release metadata state ([#2981](https://github.com/nearai/ironclaw/pull/2981))
+
+### Security
+
+- *(document-extraction)* prevent zip-bomb denial of service while extracting uploaded documents ([#2093](https://github.com/nearai/ironclaw/pull/2093))
+- *(orchestrator)* scope orchestrator credentials to the job creator so sandboxed jobs cannot reuse another user's credentials ([#2698](https://github.com/nearai/ironclaw/pull/2698))
+- *(safety)* add projection-exempt linting for gateway event sources to keep event projection coverage explicit and auditable ([#2840](https://github.com/nearai/ironclaw/pull/2840))
+- *(auth/live-canary)* tighten auth flows and unify live canary coverage for auth-sensitive runtime paths ([#2367](https://github.com/nearai/ironclaw/pull/2367))
+
+### Changed
+
+- *(engine)* bump Monty to `v0.0.16` and update CodeAct orchestration docs and prompts to match the runtime ([#2784](https://github.com/nearai/ironclaw/pull/2784))
+- *(registry)* update WASM artifact SHA256 checksums for Feishu, Slack, Telegram, GitHub, and Portfolio artifacts ([#2775](https://github.com/nearai/ironclaw/pull/2775))
+- *(registry)* bump GitHub tool and Slack channel registry versions after artifact/source updates ([#3057](https://github.com/nearai/ironclaw/pull/3057))
+- *(rust)* update the documented minimum Rust version to 1.92 ([#2931](https://github.com/nearai/ironclaw/pull/2931))
+
+### CI / Release
+
+- *(docker)* release versioned Docker images from the release process ([#2795](https://github.com/nearai/ironclaw/pull/2795))
+- *(live-canary)* consolidate Live Canary scheduling into one daily 02:00 UTC slot ([#2831](https://github.com/nearai/ironclaw/pull/2831))
+- *(release)* stop tracking ignored live trace `.log` diagnostics so release-plz can create clean release PRs ([#3058](https://github.com/nearai/ironclaw/pull/3058))
+
+### Docs
+
+- *(architecture)* update the engine v2 architecture plan to match verified runtime behavior ([#2801](https://github.com/nearai/ironclaw/pull/2801))
+- *(reborn)* add the contract-freeze review packet for filesystem, runtime, host API, auth, tool, and storage contracts ([#2983](https://github.com/nearai/ironclaw/pull/2983))
+
+### Tests
+
+- *(tests)* close the staging test backlog and bring the full suite back to green ([#2744](https://github.com/nearai/ironclaw/pull/2744))
+- *(e2e)* stabilize multi-tenant widget isolation and portfolio nudge recovery ([#2790](https://github.com/nearai/ironclaw/pull/2790))
+- *(test-harness)* add Phase 2 replay and gateway coverage ([#2896](https://github.com/nearai/ironclaw/pull/2896))
+- *(e2e)* update approval E2E expectations for the latest approval and gate flows ([#3054](https://github.com/nearai/ironclaw/pull/3054))
+
+## [0.26.0](https://github.com/nearai/ironclaw/compare/ironclaw-v0.25.0...ironclaw-v0.26.0) - 2026-04-21
+
+### Added
+
+- *(engine-v2)* add per-project sandbox with mission lifecycle and cost tracking ([#2211](https://github.com/nearai/ironclaw/pull/2211)) ([#2660](https://github.com/nearai/ironclaw/pull/2660))
+- *(llm)* hot-reload provider chain from settings ([#2673](https://github.com/nearai/ironclaw/pull/2673))
+- *(bridge)* add workspace-backed project registration and mission result retrieval ([#2533](https://github.com/nearai/ironclaw/pull/2533)) ([#2549](https://github.com/nearai/ironclaw/pull/2549))
+- *(engine)* require a tool attempt for explicit user commands and add code execution failure categorization ([#2539](https://github.com/nearai/ironclaw/pull/2539)) ([#2483](https://github.com/nearai/ironclaw/pull/2483))
+- *(gate)* persist "always approve" decisions in the v2 engine path ([#2428](https://github.com/nearai/ironclaw/pull/2428))
+- *(memory)* add configurable insights interval, session summaries, and reasoning-augmented recall ([#2336](https://github.com/nearai/ironclaw/pull/2336))
+- *(gateway)* add attachment flows, document uploads, rich history tool cards, debug inspector, and admin tooling UI ([#2385](https://github.com/nearai/ironclaw/pull/2385)) ([#2332](https://github.com/nearai/ironclaw/pull/2332)) ([#2477](https://github.com/nearai/ironclaw/pull/2477)) ([#1873](https://github.com/nearai/ironclaw/pull/1873)) ([#1963](https://github.com/nearai/ironclaw/pull/1963))
+- *(tui)* support multiline drafting and input handling improvements ([#2449](https://github.com/nearai/ironclaw/pull/2449)) ([#2462](https://github.com/nearai/ironclaw/pull/2462))
+- *(skills)* add new-project/template resolution, setup-marker lifecycle, working-directory source discovery, and activation feedback pipeline ([#2353](https://github.com/nearai/ironclaw/pull/2353)) ([#2268](https://github.com/nearai/ironclaw/pull/2268)) ([#2396](https://github.com/nearai/ironclaw/pull/2396)) ([#2530](https://github.com/nearai/ironclaw/pull/2530))
+- *(portfolio)* complete the portfolio tool, widget, and share-gains flow ([#2368](https://github.com/nearai/ironclaw/pull/2368))
+- *(cli)* add `logs --grep`, `profile list`, user-facing temperature setting, and local-profile onboarding prompts ([#1533](https://github.com/nearai/ironclaw/pull/1533)) ([#2288](https://github.com/nearai/ironclaw/pull/2288)) ([#2275](https://github.com/nearai/ironclaw/pull/2275)) ([#2389](https://github.com/nearai/ironclaw/pull/2389))
+- *(runtime)* default `CLI_MODE` to TUI and show the commit hash in non-tagged gateway builds ([#2329](https://github.com/nearai/ironclaw/pull/2329)) ([#2486](https://github.com/nearai/ironclaw/pull/2486))
+
+### Fixed
+
+- *(gateway)* repair web login, onboarding, pairing, and v2 extension auth resume flows; the web API now uses unified onboarding state events instead of the older auth/pairing event split ([#2592](https://github.com/nearai/ironclaw/pull/2592)) ([#2594](https://github.com/nearai/ironclaw/pull/2594)) ([#2515](https://github.com/nearai/ironclaw/pull/2515)) ([#2622](https://github.com/nearai/ironclaw/pull/2622))
+- *(gateway)* fix disappearing messages, stale in-progress state, assistant-thread routing, approval scoping, reconnect history reloads, browser crashers, and chat refresh issues ([#2498](https://github.com/nearai/ironclaw/pull/2498)) ([#2517](https://github.com/nearai/ironclaw/pull/2517)) ([#2444](https://github.com/nearai/ironclaw/pull/2444)) ([#2267](https://github.com/nearai/ironclaw/pull/2267)) ([#2415](https://github.com/nearai/ironclaw/pull/2415)) ([#2441](https://github.com/nearai/ironclaw/pull/2441)) ([#2330](https://github.com/nearai/ironclaw/pull/2330))
+- *(gateway)* fix slash autocomplete, attachment rendering, missions navigation, settings search/auth state, active-work pills, tool output timing, and historical/live tool call correlation ([#2763](https://github.com/nearai/ironclaw/pull/2763)) ([#2745](https://github.com/nearai/ironclaw/pull/2745)) ([#2518](https://github.com/nearai/ironclaw/pull/2518)) ([#2709](https://github.com/nearai/ironclaw/pull/2709)) ([#2671](https://github.com/nearai/ironclaw/pull/2671)) ([#2555](https://github.com/nearai/ironclaw/pull/2555)) ([#2182](https://github.com/nearai/ironclaw/pull/2182))
+- *(engine)* harden the v2 orchestrator, improve action failure handling, preserve paused auth leases, avoid orphaned approval gates, and prevent runaway or no-op mission execution paths ([#1958](https://github.com/nearai/ironclaw/pull/1958)) ([#2326](https://github.com/nearai/ironclaw/pull/2326)) ([#2338](https://github.com/nearai/ironclaw/pull/2338)) ([#2458](https://github.com/nearai/ironclaw/pull/2458)) ([#2531](https://github.com/nearai/ironclaw/pull/2531)) ([#2570](https://github.com/nearai/ironclaw/pull/2570)) ([#2631](https://github.com/nearai/ironclaw/pull/2631)) ([#2347](https://github.com/nearai/ironclaw/pull/2347)) ([#2328](https://github.com/nearai/ironclaw/pull/2328)) ([#2460](https://github.com/nearai/ironclaw/pull/2460))
+- *(llm)* fix image generation and image-detail handling, normalize NEAR AI tool schemas, surface 413s as context-length errors, and remove duplicate `reasoning_content` fields ([#1819](https://github.com/nearai/ironclaw/pull/1819)) ([#2380](https://github.com/nearai/ironclaw/pull/2380)) ([#1940](https://github.com/nearai/ironclaw/pull/1940)) ([#2463](https://github.com/nearai/ironclaw/pull/2463)) ([#2339](https://github.com/nearai/ironclaw/pull/2339)) ([#2493](https://github.com/nearai/ironclaw/pull/2493))
+- *(security)* add inbound secret scanning, redact HTTP credentials in recordings, fail closed on WASM scope fallback, harden approval thread safety, and scan pre-injection channel headers for leaks ([#2494](https://github.com/nearai/ironclaw/pull/2494)) ([#2529](https://github.com/nearai/ironclaw/pull/2529)) ([#2465](https://github.com/nearai/ironclaw/pull/2465)) ([#2366](https://github.com/nearai/ironclaw/pull/2366)) ([#1377](https://github.com/nearai/ironclaw/pull/1377))
+- *(channels)* fix active WASM channel restore/status tracking plus Slack, Telegram, and Feishu auth/routing edge cases ([#2563](https://github.com/nearai/ironclaw/pull/2563)) ([#2562](https://github.com/nearai/ironclaw/pull/2562)) ([#2420](https://github.com/nearai/ironclaw/pull/2420)) ([#2471](https://github.com/nearai/ironclaw/pull/2471)) ([#2512](https://github.com/nearai/ironclaw/pull/2512)) ([#1540](https://github.com/nearai/ironclaw/pull/1540)) ([#2513](https://github.com/nearai/ironclaw/pull/2513)) ([#1943](https://github.com/nearai/ironclaw/pull/1943)) ([#2652](https://github.com/nearai/ironclaw/pull/2652)) ([#2349](https://github.com/nearai/ironclaw/pull/2349)) ([#2443](https://github.com/nearai/ironclaw/pull/2443)) ([#2454](https://github.com/nearai/ironclaw/pull/2454))
+- *(cli/setup)* improve auth UX, avoid UTF-8 panics, suppress non-CLI listeners under `--cli-only`, validate strict MCP server names, install the NEAR AI MCP server from env config, and run migrations during onboarding when `DATABASE_URL` is preset ([#2315](https://github.com/nearai/ironclaw/pull/2315)) ([#2008](https://github.com/nearai/ironclaw/pull/2008)) ([#1869](https://github.com/nearai/ironclaw/pull/1869)) ([#2400](https://github.com/nearai/ironclaw/pull/2400)) ([#2181](https://github.com/nearai/ironclaw/pull/2181)) ([#2309](https://github.com/nearai/ironclaw/pull/2309))
+- *(sandbox/docker)* improve Docker and deployment behavior by preferring the Docker socket when available and restoring the staging runtime target for Railway builds ([#2467](https://github.com/nearai/ironclaw/pull/2467)) ([#2244](https://github.com/nearai/ironclaw/pull/2244))
+
+### Other
+
+- *(gateway)* continue the web gateway slice extraction and boundary cleanup across platform, chat, oauth, settings, jobs, and routines modules ([#2628](https://github.com/nearai/ironclaw/pull/2628)) ([#2643](https://github.com/nearai/ironclaw/pull/2643)) ([#2644](https://github.com/nearai/ironclaw/pull/2644)) ([#2645](https://github.com/nearai/ironclaw/pull/2645)) ([#2665](https://github.com/nearai/ironclaw/pull/2665)) ([#2680](https://github.com/nearai/ironclaw/pull/2680)) ([#2683](https://github.com/nearai/ironclaw/pull/2683)) ([#2687](https://github.com/nearai/ironclaw/pull/2687)) ([#2704](https://github.com/nearai/ironclaw/pull/2704)) ([#2706](https://github.com/nearai/ironclaw/pull/2706)) ([#2712](https://github.com/nearai/ironclaw/pull/2712)) ([#2647](https://github.com/nearai/ironclaw/pull/2647))
+- *(types)* adopt typed mission, external-thread, event-status, onboarding, and ownership models across the runtime ([#2681](https://github.com/nearai/ironclaw/pull/2681)) ([#2685](https://github.com/nearai/ironclaw/pull/2685)) ([#2678](https://github.com/nearai/ironclaw/pull/2678)) ([#2607](https://github.com/nearai/ironclaw/pull/2607)) ([#2677](https://github.com/nearai/ironclaw/pull/2677)) ([#2611](https://github.com/nearai/ironclaw/pull/2611)) ([#2617](https://github.com/nearai/ironclaw/pull/2617))
+- *(ci)* add replay snapshot gating, speed up feedback loops, improve cache reuse, validate release versions in Docker workflows, and stabilize staging promotion checks ([#2621](https://github.com/nearai/ironclaw/pull/2621)) ([#2566](https://github.com/nearai/ironclaw/pull/2566)) ([#2609](https://github.com/nearai/ironclaw/pull/2609)) ([#2610](https://github.com/nearai/ironclaw/pull/2610)) ([#2742](https://github.com/nearai/ironclaw/pull/2742)) ([#2576](https://github.com/nearai/ironclaw/pull/2576)) ([#2661](https://github.com/nearai/ironclaw/pull/2661)) ([#2773](https://github.com/nearai/ironclaw/pull/2773))
+- *(docker/ops)* add hourly image builds, release-process image builds, and historical image rebuild workflows ([#2519](https://github.com/nearai/ironclaw/pull/2519)) ([#2507](https://github.com/nearai/ironclaw/pull/2507)) ([#2509](https://github.com/nearai/ironclaw/pull/2509)) ([#2321](https://github.com/nearai/ironclaw/pull/2321))
+- *(docs)* expand MCP, hosting, Responses API, setup, contributor-review, and architecture documentation ([#1138](https://github.com/nearai/ironclaw/pull/1138)) ([#2262](https://github.com/nearai/ironclaw/pull/2262)) ([#2440](https://github.com/nearai/ironclaw/pull/2440)) ([#2427](https://github.com/nearai/ironclaw/pull/2427)) ([#2714](https://github.com/nearai/ironclaw/pull/2714)) ([#2365](https://github.com/nearai/ironclaw/pull/2365))
+
+## [0.25.0](https://github.com/nearai/ironclaw/compare/ironclaw-v0.24.0...ironclaw-v0.25.0) - 2026-04-11
+
+### Added
+
+- *(tools)* production-grade coding tools, file history, and skills ([#2025](https://github.com/nearai/ironclaw/pull/2025))
+- add extensible deployment profiles (IRONCLAW_PROFILE) ([#2203](https://github.com/nearai/ironclaw/pull/2203))
+- *(skills)* commitments system — active intake for personal AI assistant ([#1736](https://github.com/nearai/ironclaw/pull/1736))
+- add native Composio tool for third-party app integrations ([#920](https://github.com/nearai/ironclaw/pull/920))
+- *(gateway)* extract gateway frontend into ironclaw_gateway crate with widget system ([#1725](https://github.com/nearai/ironclaw/pull/1725))
+- *(railway)* build staging target with pre-bundled WASM extensions ([#2219](https://github.com/nearai/ironclaw/pull/2219))
+- *(docker)* pre-bundle WASM extensions in staging image ([#2210](https://github.com/nearai/ironclaw/pull/2210))
+- *(tui)* ship TUI in default binary ([#2195](https://github.com/nearai/ironclaw/pull/2195))
+- *(admin)* admin tool policy to disable tools for users ([#2154](https://github.com/nearai/ironclaw/pull/2154))
+- *(web)* add scroll-to-bottom arrow in gateway chat ([#2202](https://github.com/nearai/ironclaw/pull/2202))
+- unified tool dispatch + schema-validated workspace ([#2049](https://github.com/nearai/ironclaw/pull/2049))
+- *(workspace)* admin system prompt shared with all users ([#2109](https://github.com/nearai/ironclaw/pull/2109))
+- *(engine)* restage skill repair learning loop on staging ([#1962](https://github.com/nearai/ironclaw/pull/1962))
+- *(tui)* port full-featured Ratatui terminal UI onto staging ([#1973](https://github.com/nearai/ironclaw/pull/1973))
+- *(slack)* implement on_broadcast and fix message tool hints ([#2113](https://github.com/nearai/ironclaw/pull/2113))
+- *(i18n)* add Korean translation, fix zh-CN drift, and prevent future drift via pre-commit hook ([#2065](https://github.com/nearai/ironclaw/pull/2065))
+- NEAR AI MCP server ([#2009](https://github.com/nearai/ironclaw/pull/2009))
+- *(test)* dual-mode live/replay test harness with LLM judge ([#2039](https://github.com/nearai/ironclaw/pull/2039))
+- add AWS Bedrock embeddings provider ([#1568](https://github.com/nearai/ironclaw/pull/1568))
+- *(ownership)* centralized ownership model with typed identities, DB-backed pairing, and OwnershipCache ([#1898](https://github.com/nearai/ironclaw/pull/1898))
+- *(tools)* persistent per-user tool permission system ([#1911](https://github.com/nearai/ironclaw/pull/1911))
+- *(engine)* Unified Thread-Capability-CodeAct execution engine (v2 architecture) ([#1557](https://github.com/nearai/ironclaw/pull/1557))
+- *(auth)* direct OAuth/social login with Google, GitHub, Apple, and NEAR wallet ([#1798](https://github.com/nearai/ironclaw/pull/1798))
+- Add ACP (Agent Client Protocol) job mode for delegating to any compatible coding agent ([#1600](https://github.com/nearai/ironclaw/pull/1600))
+- *(workspace)* metadata-driven indexing/hygiene, document versioning, and patch ([#1723](https://github.com/nearai/ironclaw/pull/1723))
+- *(jobs)* per-job MCP server filtering and max_iterations cap ([#1243](https://github.com/nearai/ironclaw/pull/1243))
+- *(config)* unify all settings to DB > env > default priority ([#1722](https://github.com/nearai/ironclaw/pull/1722))
+- *(telegram)* add sendVoice support for audio/ogg attachments ([#1314](https://github.com/nearai/ironclaw/pull/1314))
+- *(setup)* build ironclaw-worker Docker image in setup wizard ([#1757](https://github.com/nearai/ironclaw/pull/1757))
+
+### Fixed
+
+- *(ci)* bump 5 channel versions + fix lifetime desync in panics check ([#2300](https://github.com/nearai/ironclaw/pull/2300))
+- *(test)* case-insensitive hint matching in TraceLlm step_matches ([#2292](https://github.com/nearai/ironclaw/pull/2292))
+- *(v2)* tool naming, auth gates, schema flatten, WASM traps, workspace race ([#2209](https://github.com/nearai/ironclaw/pull/2209))
+- *(ci)* resolve 4 staging test failures ([#2273](https://github.com/nearai/ironclaw/pull/2273))
+- *(docker)* copy profiles/ into build stages ([#2289](https://github.com/nearai/ironclaw/pull/2289))
+- *(engine)* mission cron scheduling + timezone propagation ([#1944](https://github.com/nearai/ironclaw/pull/1944)) ([#1957](https://github.com/nearai/ironclaw/pull/1957))
+- *(oauth)* use localhost for redirect URI when bound to 0.0.0.0 ([#2247](https://github.com/nearai/ironclaw/pull/2247))
+- *(bridge)* sanitize auth_url on engine v2 path ([#2206](https://github.com/nearai/ironclaw/pull/2206)) ([#2215](https://github.com/nearai/ironclaw/pull/2215))
+- *(docs)* explain in more details `activation` block & installation steps for skills ([#2216](https://github.com/nearai/ironclaw/pull/2216))
+- *(docker)* consume CACHE_BUST arg so BuildKit invalidates cache
+- *(gateway)* suppress duplicate text response during auth flow and unify extension config modal ([#2172](https://github.com/nearai/ironclaw/pull/2172))
+- *(agent)* stop intercepting bare yes/no/always as approval when nothing pending ([#2178](https://github.com/nearai/ironclaw/pull/2178))
+- *(ci)* resolve 3 staging test failures ([#2207](https://github.com/nearai/ironclaw/pull/2207))
+- *(wasm)* upgrade Wasmtime to 43.0.1 and restore CI ([#2224](https://github.com/nearai/ironclaw/pull/2224))
+- fix(auth) first-pass Gmail OAuth auth prompt in chat ([#2038](https://github.com/nearai/ironclaw/pull/2038))
+- *(db)* repair V6 migration checksum and guard against re-modification ([#1328](https://github.com/nearai/ironclaw/pull/1328)) ([#2101](https://github.com/nearai/ironclaw/pull/2101))
+- *(ci)* target wasm32-wasip2 in WASM build script ([#2175](https://github.com/nearai/ironclaw/pull/2175))
+- *(test)* use canonical extension name in setup submit test ([#2158](https://github.com/nearai/ironclaw/pull/2158))
+- fix (skills) installs for invalid catalog names ([#2040](https://github.com/nearai/ironclaw/pull/2040))
+- universal engine-version tool visibility filtering ([#2132](https://github.com/nearai/ironclaw/pull/2132))
+- *(ownership)* remove silent cross-tenant credential fallback ([#2099](https://github.com/nearai/ironclaw/pull/2099))
+- *(e2e)* canonicalize extension names + fix remaining test failures ([#2129](https://github.com/nearai/ironclaw/pull/2129))
+- *(ownership)* unify ownership checks via Owned trait and fix mission visibility bug ([#2126](https://github.com/nearai/ironclaw/pull/2126))
+- *(web)* intercept approval text input in chat ([#2124](https://github.com/nearai/ironclaw/pull/2124))
+- *(staging)* repair 4 categories of CI test failures ([#2091](https://github.com/nearai/ironclaw/pull/2091))
+- *(web)* emit Done after response — SSE ordering fix ([#2079](https://github.com/nearai/ironclaw/pull/2079)) ([#2104](https://github.com/nearai/ironclaw/pull/2104))
+- *(tools)* gate claude_code and acp modes behind enabled flags ([#2003](https://github.com/nearai/ironclaw/pull/2003))
+- *(acp)* propagate follow-up prompt failures as job errors ([#1981](https://github.com/nearai/ironclaw/pull/1981))
+- color for tools use ([#2096](https://github.com/nearai/ironclaw/pull/2096))
+- *(registry)* use canonical underscore names in manifests to fix WASM install ([#2029](https://github.com/nearai/ironclaw/pull/2029))
+- *(safety)* add credential patterns and sensitive path blocklist ([#1675](https://github.com/nearai/ironclaw/pull/1675))
+- *(channels)* allow telegram wasm channel name ([#2051](https://github.com/nearai/ironclaw/pull/2051))
+- *(staging)* repair broken test build and macOS-incompatible SSRF tests ([#2064](https://github.com/nearai/ironclaw/pull/2064))
+- honor auto-approve tools in engine v2 ([#2013](https://github.com/nearai/ironclaw/pull/2013))
+- *(bridge)* sanitize orphaned tool results in v2 adapter ([#1975](https://github.com/nearai/ironclaw/pull/1975))
+- *(docker)* ensure ironclaw runtime home exists ([#1918](https://github.com/nearai/ironclaw/pull/1918))
+- *(agent)* prevent self-repair notification spam for stuck jobs ([#1867](https://github.com/nearai/ironclaw/pull/1867))
+- *(self-repair)* skip built-in tools in broken tool detection and repair ([#1991](https://github.com/nearai/ironclaw/pull/1991))
+- unblock bootstrap ownership on dynamic_tools ([#2005](https://github.com/nearai/ironclaw/pull/2005))
+- *(llm)* invert reasoning default — unknown models skip think/final tags ([#1952](https://github.com/nearai/ironclaw/pull/1952))
+- *(llm)* add sanitize_tool_messages to OpenAiCodexProvider ([#1971](https://github.com/nearai/ironclaw/pull/1971))
+- update CLI help snapshots for --auto-approve and acp command ([#1966](https://github.com/nearai/ironclaw/pull/1966))
+- *(docker)* switch to glibc to fix libSQL segfault on DB reopen ([#1930](https://github.com/nearai/ironclaw/pull/1930))
+- *(db)* swap V16/V17 to match production PG (document_versions before user_identities) ([#1931](https://github.com/nearai/ironclaw/pull/1931))
+- *(db)* keep V15=conversation_source_channel to match production PG ([#1928](https://github.com/nearai/ironclaw/pull/1928))
+- *(db)* resolve V15 migration numbering conflict ([#1923](https://github.com/nearai/ironclaw/pull/1923))
+- *(routines)* add bounded retry for transient lightweight failures ([#1471](https://github.com/nearai/ironclaw/pull/1471))
+- *(relay)* thread responses under original message in Slack channels ([#1848](https://github.com/nearai/ironclaw/pull/1848))
+- *(worker)* Improve command execution parameter validation ([#1692](https://github.com/nearai/ironclaw/pull/1692))
+- *(telegram)* auto-generate webhook secret during setup ([#1536](https://github.com/nearai/ironclaw/pull/1536))
+- *(builder)* accept inline-table and object-map dependency formats from LLM ([#1748](https://github.com/nearai/ironclaw/pull/1748))
+- *(gemini)* preserve and echo thoughtSignature for Gemini 3.x function calls ([#1752](https://github.com/nearai/ironclaw/pull/1752))
+- *(relay)* route async Slack messages to correct channel instead of DMs ([#1845](https://github.com/nearai/ironclaw/pull/1845))
+- *(security)* block cross-channel approval thread hijacking ([#1590](https://github.com/nearai/ironclaw/pull/1590))
+- *(builder)* add approval context propagation for sub-tool execution ([#1125](https://github.com/nearai/ironclaw/pull/1125))
+
+### Other
+
+- trigger ironclaw-dind image build ([#2190](https://github.com/nearai/ironclaw/pull/2190))
+- add amazon tutorial ([#2261](https://github.com/nearai/ironclaw/pull/2261))
+- Create QA Bug Report issue template ([#2228](https://github.com/nearai/ironclaw/pull/2228))
+- [codex] Stabilize auth readiness and gate flows ([#2050](https://github.com/nearai/ironclaw/pull/2050))
+- Add mintlify docs ([#2189](https://github.com/nearai/ironclaw/pull/2189))
+- [codex] allow private local llm endpoints ([#1955](https://github.com/nearai/ironclaw/pull/1955))
+- *(ci)* add Dependabot and pin GitHub Actions by SHA ([#2043](https://github.com/nearai/ironclaw/pull/2043))
+- Fix routine Telegram notification summaries ([#2033](https://github.com/nearai/ironclaw/pull/2033))
+- *(channels)* add Slack E2E tests, integration tests, and smoke runner ([#2042](https://github.com/nearai/ironclaw/pull/2042))
+- *(engine)* rename ENGINE_V2_TRACE to IRONCLAW_RECORD_TRACE ([#2114](https://github.com/nearai/ironclaw/pull/2114))
+- fix multi-tenant inference latency (per-conversation locking + workspace indexing) ([#2127](https://github.com/nearai/ironclaw/pull/2127))
+- Improve channel onboarding and Telegram pairing flow ([#2103](https://github.com/nearai/ironclaw/pull/2103))
+- *(e2e)* expand SSE resilience coverage ([#1897](https://github.com/nearai/ironclaw/pull/1897))
+- add Telegram E2E tests and Rust integration tests ([#2037](https://github.com/nearai/ironclaw/pull/2037))
+- (fix) WASM channel HTTP SSRF protections ([#1976](https://github.com/nearai/ironclaw/pull/1976))
+- Ignore default model override and empty WASM polls ([#1914](https://github.com/nearai/ironclaw/pull/1914))
+- *(workspace)* add direct regression tests for scoped_to_user rebinding ([#1652](https://github.com/nearai/ironclaw/pull/1652)) ([#1875](https://github.com/nearai/ironclaw/pull/1875))
+- Fix turn cost footer and per-turn usage accounting ([#1951](https://github.com/nearai/ironclaw/pull/1951))
+- Publish ironclaw-worker image from Dockerfile.worker ([#1979](https://github.com/nearai/ironclaw/pull/1979))
+- [codex] Move safety benches into ironclaw_safety crate ([#1954](https://github.com/nearai/ironclaw/pull/1954))
+- Fix bootstrap paths and webhook defaults
+- Only tag :latest/:version on release, allow :staging via manual dispatch [skip-regression-check] ([#1925](https://github.com/nearai/ironclaw/pull/1925))
+- Add Docker Hub workflow and optimize Dockerfile for size ([#1886](https://github.com/nearai/ironclaw/pull/1886))
+- *(e2e)* add agent loop recovery coverage ([#1854](https://github.com/nearai/ironclaw/pull/1854))
+- disable cooldown in gateway webhook workflow test ([#1889](https://github.com/nearai/ironclaw/pull/1889))
+- Expand GitHub WASM tool surface ([#1884](https://github.com/nearai/ironclaw/pull/1884))
+- *(e2e)* cover chat approval parity across channels ([#1858](https://github.com/nearai/ironclaw/pull/1858))
+- add routine coverage for issue 1781 ([#1856](https://github.com/nearai/ironclaw/pull/1856))
+
+## [0.24.0](https://github.com/nearai/ironclaw/compare/ironclaw-v0.23.0...ironclaw-v0.24.0) - 2026-03-31
+
+### Added
+
+- *(gateway)* OIDC JWT authentication for reverse-proxy deployments ([#1463](https://github.com/nearai/ironclaw/pull/1463))
+- support custom LLM provider configuration via web UI ([#1340](https://github.com/nearai/ironclaw/pull/1340))
+- *(skills)* recursive bundle directory scanning for skill discovery ([#1667](https://github.com/nearai/ironclaw/pull/1667))
+- *(discord)* add gateway channel flow in wasm ([#944](https://github.com/nearai/ironclaw/pull/944))
+- DB-backed user management, admin secrets provisioning, and multi-tenant isolation ([#1626](https://github.com/nearai/ironclaw/pull/1626))
+- *(gateway)* add OpenAI Responses API endpoints ([#1656](https://github.com/nearai/ironclaw/pull/1656))
+
+### Fixed
+
+- *(routines)* clone Arc before await in web handler event cache refresh ([#1756](https://github.com/nearai/ironclaw/pull/1756))
+- *(slack)* respond to thread replies without requiring @mention ([#1405](https://github.com/nearai/ironclaw/pull/1405))
+- resolve 11 test failures from multi-tenant bootstrap and sandbox gate regressions ([#1746](https://github.com/nearai/ironclaw/pull/1746))
+- *(auth)* make shared Google tool status scope-aware ([#1532](https://github.com/nearai/ironclaw/pull/1532))
+- *(wasm)* inject Content-Length: 0 for bodyless mutating HTTP requests ([#1529](https://github.com/nearai/ironclaw/pull/1529))
+- *(bedrock)* strip tool blocks from messages when toolConfig is absent ([#1630](https://github.com/nearai/ironclaw/pull/1630))
+- prevent UTF-8 panics in byte-index string truncation ([#1688](https://github.com/nearai/ironclaw/pull/1688))
+- *(gemini)* preserve thought signatures on all tool calls ([#1565](https://github.com/nearai/ironclaw/pull/1565))
+- pin staging ci jobs to a single tested sha ([#1628](https://github.com/nearai/ironclaw/pull/1628))
+- *(routines)* complete full_job execution reliability overhaul ([#1650](https://github.com/nearai/ironclaw/pull/1650))
+- *(worker)* treat empty LLM response after text output as completion ([#1677](https://github.com/nearai/ironclaw/pull/1677))
+- *(worker)* replace script -qfc with pty-process for injection-safe PTY ([#1678](https://github.com/nearai/ironclaw/pull/1678))
+- *(web)* redact database error details from API responses ([#1711](https://github.com/nearai/ironclaw/pull/1711))
+- *(oauth)* tighten legacy state validation and fallback handling ([#1701](https://github.com/nearai/ironclaw/pull/1701))
+- *(db)* add tracing warn for naive timestamp fallback and improve parse_timestamp tests ([#1700](https://github.com/nearai/ironclaw/pull/1700))
+- *(wasm)* use typed WASM schema as advertised schema when available ([#1699](https://github.com/nearai/ironclaw/pull/1699))
+- sanitize tool error results before llm injection ([#1639](https://github.com/nearai/ironclaw/pull/1639))
+- require Feishu webhook authentication ([#1638](https://github.com/nearai/ironclaw/pull/1638))
+- *(llm)* prevent UTF-8 panic in line_bounds() (fixes #1669) ([#1679](https://github.com/nearai/ironclaw/pull/1679))
+- downgrade excessive debug logging in hot path (closes #1686) ([#1694](https://github.com/nearai/ironclaw/pull/1694))
+
+### Other
+
+- Stabilize MCP refresh regression tests ([#1772](https://github.com/nearai/ironclaw/pull/1772))
+- Fix hosted MCP OAuth refresh flow ([#1767](https://github.com/nearai/ironclaw/pull/1767))
+- Track routine verification state across updates ([#1716](https://github.com/nearai/ironclaw/pull/1716))
+- *(e2e)* align WASM reinstall expectation with uninstall cleanup ([#1762](https://github.com/nearai/ironclaw/pull/1762))
+- Handle empty tool completions in autonomous jobs ([#1720](https://github.com/nearai/ironclaw/pull/1720))
+- Clarify message tool vs channel setup guidance ([#1715](https://github.com/nearai/ironclaw/pull/1715))
+- tighten contribution and PR guidance ([#1704](https://github.com/nearai/ironclaw/pull/1704))
+- Clean up extension credentials on uninstall ([#1718](https://github.com/nearai/ironclaw/pull/1718))
 
 ## [0.23.0](https://github.com/nearai/ironclaw/compare/ironclaw-v0.22.0...ironclaw-v0.23.0) - 2026-03-27
 

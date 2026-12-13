@@ -3,25 +3,28 @@
     "google": {
       "display_name": "Google Suite",
       "description": "Gmail, Calendar, Drive, Docs, Sheets, Slides",
+      "aliases": ["gws", "gsuite", "google workspace", "g suite"],
       "extensions": [
         "tools/gmail",
-        "tools/google-calendar",
-        "tools/google-docs",
-        "tools/google-drive",
-        "tools/google-sheets",
-        "tools/google-slides"
+        "tools/google_calendar",
+        "tools/google_docs",
+        "tools/google_drive",
+        "tools/google_sheets",
+        "tools/google_slides"
       ],
       "shared_auth": "google_oauth_token"
     },
     "messaging": {
       "display_name": "Messaging Channels",
-      "description": "Discord, Telegram, Slack, and WhatsApp channels",
+      "description": "Discord, Telegram, Slack, WhatsApp, and WeChat channels",
       "extensions": [
         "channels/discord",
         "channels/telegram",
         "channels/slack",
         "channels/whatsapp",
-        "channels/feishu"
+        "channels/feishu",
+        "channels/wecom",
+        "channels/wechat"
       ],
       "shared_auth": null
     },
@@ -31,9 +34,9 @@
       "extensions": [
         "tools/github",
         "tools/gmail",
-        "tools/google-calendar",
-        "tools/google-drive",
-        "tools/slack-tool",
+        "tools/google_calendar",
+        "tools/google_drive",
+        "tools/slack_tool",
         "channels/telegram",
         "channels/slack"
       ],

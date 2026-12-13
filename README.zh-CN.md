@@ -18,7 +18,8 @@
   <a href="README.md">English</a> |
   <a href="README.zh-CN.md">简体中文</a> |
   <a href="README.ru.md">Русский</a> |
-  <a href="README.ja.md">日本語</a>
+  <a href="README.ja.md">日本語</a> |
+  <a href="README.ko.md">한국어</a>
 </p>
 
 <p align="center">
@@ -83,6 +84,7 @@ IronClaw 是一个你真正可以信赖的 AI 助手，无论是个人生活还�
 - Rust 1.85+
 - PostgreSQL 15+，需安装 [pgvector](https://github.com/pgvector/pgvector) 扩展
 - NEAR AI 账户（通过设置向导进行身份验证）
+- 如果从源码构建微信语音 / SILK 路径，还需要安装 `libclang` 和可用的 C 编译工具链
 
 ## 下载或编译
 
@@ -140,6 +142,14 @@ cargo test
 
 如需进行**完整发布构建**（修改了渠道源码后），先运行 `./scripts/build-all.sh` 重新编译渠道。
 
+> **可选：** 微信语音消息（`audio/silk`）需要独立的 `ironclaw-silk-decoder`
+> 辅助二进制才能被转写。该工具因为依赖 `silk-codec`（会引入 `bindgen` /
+> `libclang`），已被排除在默认工作区之外。请使用
+> `./tools/ironclaw_silk_decoder/build.sh` 单独编译（需要 libclang 与 C
+> 编译器），再把生成的二进制放到 `$PATH`、`ironclaw` 同级目录，或通过
+> `IRONCLAW_SILK_DECODER` 环境变量指定路径。即使没有它，语音消息仍会送达，
+> 只是会以原始的 `audio/silk` 数据块形式呈现。
+
 </details>
 
 ### 数据库设置
@@ -181,7 +191,7 @@ LLM_API_KEY=sk-or-...
 LLM_MODEL=anthropic/claude-sonnet-4
 ```
 
-详见 [docs/LLM_PROVIDERS.md](docs/LLM_PROVIDERS.md) 获取完整的提供商指南。
+详见 [docs/capabilities/llm-providers.md](docs/capabilities/llm-providers.md) 获取完整的提供商指南。
 
 ## 安全机制
 
@@ -276,15 +286,26 @@ WASM ──► 白名单  ──► 泄露扫描 ──► 凭据  ──► 执
 
 ## 使用方式
 
+Engine v2 当前需要显式开启。如果你想运行新的引擎而不是旧的代理循环，请在启动 IronClaw 时设置 `ENGINE_V2=true`。
+
 ```bash
 # 首次设置（配置数据库、认证等）
 ironclaw onboard
 
-# 启动交互式 REPL
+# 启动已安装的二进制
+ironclaw
+
+# 使用 Engine v2 启动已安装的二进制
+ENGINE_V2=true ironclaw
+
+# 从源码启动交互式 REPL
 cargo run
 
-# 启用调试日志
-RUST_LOG=ironclaw=debug cargo run
+# 从源码启动 Engine v2 交互式 REPL
+ENGINE_V2=true cargo run
+
+# 使用 Engine v2 并启用调试日志
+ENGINE_V2=true RUST_LOG=ironclaw=debug cargo run
 ```
 
 ## 开发
@@ -304,8 +325,7 @@ cargo test
 cargo test test_name
 ```
 
-- **Telegram 渠道**：参见 [docs/TELEGRAM_SETUP.md](docs/TELEGRAM_SETUP.md) 了解设置和私信配对。
-- **修改渠道源码**：在 `cargo build` 之前运行 `./channels-src/telegram/build.sh` 以便打包更新后的 WASM。
+- **渠道**：参见 [docs/channels/overview.mdx](docs/channels/overview.mdx) 了解 Telegram、Discord 和其他渠道的设置。
 
 ## OpenClaw 传承
 
