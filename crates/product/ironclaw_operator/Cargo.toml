@@ -29,7 +29,7 @@ ironclaw_product_contracts = { path = "../../contracts/ironclaw_product_contract
 ironclaw_llm = { path = "../../domains/ironclaw_llm", default-features = false, features = ["registry-provider-factory"] }
 ironclaw_config = { path = "../../app/ironclaw_config" }
 ironclaw_safety = { path = "../../substrates/ironclaw_safety" }
-nix = { version = "0.31", default-features = false, features = ["process"] }
+nix = { version = "0.32", default-features = false, features = ["process"] }
 libc = "0.2"
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
