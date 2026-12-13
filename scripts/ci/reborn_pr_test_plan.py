@@ -570,6 +570,13 @@ PR_STATIC_CONTROL_PATHS = {
     "pyproject.toml",
     "uv.lock",
     ".python-version",
+    #     Upstream's GCP Cloud SQL deploy files, deleted by the fork (replaced
+    #     by `deploy/oci/`). Listed so the deletion diff classifies, like the
+    #     `check-boundaries.sh` entry above.
+    "deploy/cloud-sql-proxy.service",
+    "deploy/env.example",
+    "deploy/ironclaw.service",
+    "deploy/setup.sh",
     # The Reborn container startup scripts are shell, not Rust: no Reborn test
     # lane executes them. Code Style owns their fast self-tests, while
     # `platform-and-compat.yml` classifies both as Docker risk and exercises
