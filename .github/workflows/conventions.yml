@@ -1,0 +1,47 @@
+name: "IronOraClaw: Conventions"
+
+# Fork-only lane. Text scans that pin the Oracle AI Database layer every
+# upstream sync must carry (backend placement, spawn_blocking discipline,
+# Oracle SQL dialect, composition wiring, safety-fixture hygiene) plus the
+# OCI GenAI proxy's Python tests. Stdlib-only, no Rust toolchain.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conventions-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conventions:
+    name: Conventions and Python checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Oracle layer conventions
+        run: python3 -m unittest discover -s tests/conventions -v
+
+      - name: OCI GenAI proxy tests
+        run: python3 -m unittest discover -s oci-genai -v
+
+      - name: No panics in changed production code
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python3 scripts/check_no_panics.py --self-test
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --quiet origin "$BASE_REF"
+            python3 scripts/check_no_panics.py --base "origin/$BASE_REF" --head HEAD
+          fi

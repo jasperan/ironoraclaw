@@ -113,6 +113,8 @@ Full rules and tiers: `.claude/rules/testing.md`; authoring guides: `tests/integ
 
 New persistence uses `RootFilesystem`/`ScopedFilesystem` and the mount catalog owned by `ironclaw_filesystem` (spec above); composition chooses concrete backends (PostgreSQL, libSQL, local filesystem) by profile. Domain stores are thin typed wrappers and never branch on backend; keep dual-backend parity via shared conformance suites (`.claude/rules/database.md`). Read-modify-write uses the shared bounded CAS helper, never a process-local mutex held across backend I/O.
 
+**IronOraClaw (this fork): Oracle AI Database is the headline backend.** A new durable backend surface (a `RootFilesystem` capability, a hand-written SQL repository, an event-store arm) also gets its Oracle implementation in the same change, behind the same shared conformance suite. Locate the Oracle layer with `rg -ln "Oracle(RootFilesystem|TriggerRepository|ConnectConfig)|resolve_oracle_storage" crates`; `python3 -m unittest discover -s tests/conventions` pins its placement, `spawn_blocking` discipline, SQL dialect, and composition wiring. Oracle legs run when `IRONORACLAW_TEST_ORACLE_CONNECT` is set (README "Oracle integration tests").
+
 Keep bootstrap configuration, persisted settings, and encrypted secrets as separate layers; preserve configuration precedence, secret-mediated provider resolution, and fail-closed startup. Environment variables are documented in `.env.example`; LLM backends in the llm spec (`LlmBackendKind` in `crates/domains/ironclaw_llm/src/config.rs` is the source of truth).
 
 ## Security and runtime invariants

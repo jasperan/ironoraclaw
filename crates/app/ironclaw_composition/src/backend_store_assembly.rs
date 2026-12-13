@@ -105,6 +105,17 @@ pub(crate) async fn trigger_repository_for_durable_backend(
                 })?;
             Ok(Arc::new(repository))
         }
+        DurableBackend::Oracle(filesystem) => {
+            let repository =
+                ironclaw_triggers::OracleTriggerRepository::new(filesystem.pool().shared_pool());
+            repository
+                .run_migrations()
+                .await
+                .map_err(|error| RebornBuildError::InvalidConfig {
+                    reason: format!("Oracle trigger repository migrations failed: {error}"),
+                })?;
+            Ok(Arc::new(repository))
+        }
     }
 }
 

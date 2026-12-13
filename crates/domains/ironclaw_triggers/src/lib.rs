@@ -31,6 +31,8 @@ mod execution_spec;
 mod fire_access;
 mod in_memory;
 mod libsql;
+// arch-exempt: large_file, Oracle backend registration (two lines) beside the ADR 0003 SQL backends, plan #0003
+mod oracle;
 mod postgres;
 mod prompt_safety;
 mod trusted_submit;
@@ -1421,6 +1423,8 @@ pub trait TriggerRepository: Send + Sync {
 /// backends compile unconditionally — the crate's only cargo feature is
 /// `test-support`; backend *selection* happens in composition. ADR 0003.)
 pub use libsql::LibSqlTriggerRepository;
+/// Durable Oracle AI Database repository type for composition/test wiring.
+pub use oracle::OracleTriggerRepository;
 /// Durable PostgreSQL repository type for composition/test wiring.
 pub use postgres::PostgresTriggerRepository;
 pub use worker::{

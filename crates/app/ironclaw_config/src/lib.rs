@@ -28,6 +28,7 @@ mod config_file;
 mod config_seed;
 mod doctor;
 mod home;
+mod oracle_storage;
 mod profile;
 mod retired_sections;
 mod secrets_guard;
@@ -57,6 +58,7 @@ pub use config_seed::{
 };
 pub use doctor::RebornDoctorReport;
 pub use home::{REBORN_HOME_ENV, RebornConfigError, RebornHome, RebornHomeSource};
+pub use oracle_storage::{OracleStorageConfigError, OracleStorageSettings, resolve_oracle_storage};
 pub use profile::{REBORN_PROFILE_ENV, RebornProfile};
 pub use retired_sections::{RetiredSectionError, RetiredSections, retired_config_key_guidance};
 pub use secrets_guard::{InlineSecretError, reject_inline_secret};

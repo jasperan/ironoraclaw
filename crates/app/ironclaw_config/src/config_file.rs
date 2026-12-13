@@ -300,6 +300,10 @@ pub struct SkillsSection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StorageBackend {
     Postgres,
+    /// Oracle AI Database (ironoraclaw): the local runtime's durable database.
+    /// Connection settings come from `IRONORACLAW_ORACLE_*` environment
+    /// variables, never from this file.
+    Oracle,
     #[doc(hidden)]
     Unknown(String),
 }
@@ -311,6 +315,7 @@ impl Serialize for StorageBackend {
     {
         serializer.serialize_str(match self {
             Self::Postgres => "postgres",
+            Self::Oracle => "oracle",
             Self::Unknown(candidate) => candidate,
         })
     }
@@ -336,6 +341,7 @@ impl<'de> Deserialize<'de> for StorageBackend {
             {
                 match value {
                     "postgres" => Ok(StorageBackend::Postgres),
+                    "oracle" | "oracledb" => Ok(StorageBackend::Oracle),
                     candidate => Ok(StorageBackend::Unknown(candidate.to_string())),
                 }
             }
@@ -1065,7 +1071,7 @@ impl RebornConfigFile {
                 let reason = if backend.contains("://") {
                     "must be a backend name, not a URL or inline secret value".to_string()
                 } else {
-                    format!("supports only \"postgres\" in this slice; got `{backend}`")
+                    format!("supports only \"postgres\" or \"oracle\"; got `{backend}`")
                 };
                 return Err(RebornConfigFileError::InvalidField {
                     path: attributed_path.display().to_string(),

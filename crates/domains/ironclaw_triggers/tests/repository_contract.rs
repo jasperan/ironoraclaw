@@ -9,12 +9,12 @@ use ironclaw_host_api::{
 };
 use ironclaw_libsql_runtime::LibSqlRuntime;
 use ironclaw_triggers::AutomationName;
-use ironclaw_triggers::PostgresTriggerRepository;
 use ironclaw_triggers::{
     ActiveTriggerScanCursor, ClearActiveFireRequest, InMemoryTriggerRepository,
     TriggerDeliveryTargetId, TriggerError, TriggerExecutionSpec, TriggerId, TriggerRecord,
     TriggerRepository, TriggerRunStatus, TriggerSchedule, TriggerSourceKind, TriggerState,
 };
+use ironclaw_triggers::{OracleTriggerRepository, PostgresTriggerRepository};
 use {
     ironclaw_triggers::LibSqlTriggerRepository,
     libsql::params,
@@ -2129,6 +2129,147 @@ async fn postgres_timezone_round_trip() {
     let repo = PostgresTriggerRepository::new(pool.clone());
     repo.run_migrations().await.expect("run migrations");
     assert_round_trip_preserves_named_timezone(&repo).await;
+}
+
+// ---------------------------------------------------------------------------
+// Oracle AI Database leg
+//
+// Runs when `IRONORACLAW_TEST_ORACLE_CONNECT` names a reachable database (Easy
+// Connect, e.g. `localhost:1521/FREEPDB1`); credentials default to the
+// `scripts/setup-oracle.sh` account. The legs share one schema, so they
+// serialize on a process-wide lock and clear both tables between contracts.
+// ---------------------------------------------------------------------------
+
+static ORACLE_TRIGGER_LEG: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+struct OracleLeg {
+    _serial: tokio::sync::MutexGuard<'static, ()>,
+    pool: Arc<oracle::pool::Pool>,
+    repo: Arc<OracleTriggerRepository>,
+}
+
+impl OracleLeg {
+    async fn clear(&self) {
+        let pool = Arc::clone(&self.pool);
+        tokio::task::spawn_blocking(move || {
+            let conn = pool.get().expect("oracle connection");
+            // One session, no autocommit: both deletes commit together below.
+            conn.execute("DELETE FROM trigger_run_history", &[]) // safety: test reset, committed together
+                .expect("clear trigger run history");
+            conn.execute("DELETE FROM trigger_records", &[]) // safety: test reset, committed together
+                .expect("clear trigger records");
+            conn.commit().expect("commit clear");
+        })
+        .await
+        .expect("clear task");
+    }
+}
+
+async fn oracle_repo_or_skip() -> Option<OracleLeg> {
+    let Ok(connect_string) = std::env::var("IRONORACLAW_TEST_ORACLE_CONNECT") else {
+        eprintln!("skipping Oracle trigger repository leg: IRONORACLAW_TEST_ORACLE_CONNECT unset");
+        return None;
+    };
+    let serial = ORACLE_TRIGGER_LEG.lock().await;
+    let user =
+        std::env::var("IRONORACLAW_TEST_ORACLE_USER").unwrap_or_else(|_| "ironoraclaw".to_string());
+    let password = std::env::var("IRONORACLAW_TEST_ORACLE_PASSWORD")
+        .unwrap_or_else(|_| "IronOraClaw2026".to_string());
+    let pool = tokio::task::spawn_blocking(move || {
+        oracle::pool::PoolBuilder::new(user, password, connect_string)
+            .min_connections(2)
+            .max_connections(8)
+            .get_mode(oracle::pool::GetMode::TimedWait(Duration::from_secs(60)))
+            .build()
+            .expect("oracle pool")
+    })
+    .await
+    .expect("pool task");
+    let pool = Arc::new(pool);
+    let repo = Arc::new(OracleTriggerRepository::new(Arc::clone(&pool)));
+    repo.run_migrations().await.expect("first oracle migration");
+    repo.run_migrations()
+        .await
+        .expect("oracle migrations are idempotent");
+    let leg = OracleLeg {
+        _serial: serial,
+        pool,
+        repo,
+    };
+    leg.clear().await;
+    Some(leg)
+}
+
+#[tokio::test]
+async fn oracle_repository_contract_parity() {
+    let Some(leg) = oracle_repo_or_skip().await else {
+        return;
+    };
+    assert_round_trip_and_scoped_isolation(&*leg.repo).await;
+    leg.clear().await;
+    assert_legacy_delivery_migration_is_compare_and_clear(&*leg.repo).await;
+    leg.clear().await;
+    assert_round_trip_preserves_optional_run_metadata_and_schedule_kind(&*leg.repo).await;
+    leg.clear().await;
+    assert_round_trip_preserves_null_optional_scope_fields(&*leg.repo).await;
+    leg.clear().await;
+    assert_upsert_preserves_original_created_at(&*leg.repo).await;
+    leg.clear().await;
+    assert_due_query_clamps_limit_and_respects_state_gate(&*leg.repo).await;
+    leg.clear().await;
+    assert_active_query_lists_active_records_in_deterministic_order(&*leg.repo).await;
+    leg.clear().await;
+    assert_active_query_paginates_same_slot_same_tenant_by_trigger_id(&*leg.repo).await;
+    leg.clear().await;
+    assert_rejects_validation_failures_before_persistence(&*leg.repo).await;
+    leg.clear().await;
+    assert_persists_trigger_state_fire_gate(&*leg.repo).await;
+    leg.clear().await;
+    assert_scoped_state_transition_controls_fire_eligibility(&*leg.repo).await;
+    leg.clear().await;
+    assert_scoped_rename_updates_only_matching_scope(&*leg.repo).await;
+    leg.clear().await;
+    assert_round_trip_preserves_named_timezone(&*leg.repo).await;
+    leg.clear().await;
+}
+
+#[tokio::test]
+async fn oracle_once_trigger_completes_on_clear_active_fire() {
+    let Some(leg) = oracle_repo_or_skip().await else {
+        return;
+    };
+    let trigger_id = TriggerId::parse("01HZZZZZZZZZZZZZZZZZZZZZZY").expect("ulid");
+    let fire_slot = ts(1_704_067_200);
+    let run_id = TurnRunId::parse("01890f0f-9b6f-7a85-9e5b-9f21a93c4f5b").expect("valid run");
+    let mut record = sample_record(trigger_id, tenant("tenant-a"), fire_slot);
+    record.schedule = TriggerSchedule::once(fire_slot, "UTC").expect("valid once");
+    record.active_fire_slot = Some(fire_slot);
+    record.active_run_ref = Some(run_id);
+    leg.repo.upsert_trigger(record).await.expect("insert");
+    let stored = leg
+        .repo
+        .get_trigger(tenant("tenant-a"), trigger_id)
+        .await
+        .expect("read back")
+        .expect("stored");
+    assert!(
+        matches!(stored.schedule, TriggerSchedule::Once { .. }),
+        "the empty one-shot expression survives Oracle's empty-string-is-NULL rule"
+    );
+    let cleared = leg
+        .repo
+        .clear_active_fire(ClearActiveFireRequest {
+            tenant_id: tenant("tenant-a"),
+            trigger_id,
+            fire_slot,
+            run_id,
+            status: ironclaw_triggers::TriggerRunHistoryStatus::Ok,
+        })
+        .await
+        .expect("clear succeeds")
+        .expect("record returned");
+    assert_eq!(cleared.state, TriggerState::Completed);
+    leg.clear().await;
 }
 
 // ---------------------------------------------------------------------------
@@ -4921,6 +5062,39 @@ mod fire_claim_contract {
         assert_recurring_replayed_rejects_none_next_run_at(&repo).await;
         super::clear_postgres_triggers(&pool).await;
     }
+
+    #[tokio::test]
+    async fn oracle_repository_fire_claim_contract() {
+        let Some(leg) = super::oracle_repo_or_skip().await else {
+            return;
+        };
+        assert_durable_fire_claim_contract(&*leg.repo).await;
+        leg.clear().await;
+        assert_recurring_accept_rejects_non_future_next_run_at(&*leg.repo).await;
+        leg.clear().await;
+        assert_fire_once_accept_with_none_next_run_at_succeeds(&*leg.repo).await;
+        leg.clear().await;
+        assert_recurring_accept_rejects_none_next_run_at(&*leg.repo).await;
+        leg.clear().await;
+        assert_recurring_replayed_rejects_none_next_run_at(&*leg.repo).await;
+        leg.clear().await;
+        assert_durable_claim_is_atomic(std::sync::Arc::clone(&leg.repo)).await;
+        leg.clear().await;
+        assert_mark_fire_accepted_is_idempotent_under_concurrency(
+            std::sync::Arc::clone(&leg.repo),
+            TriggerId::parse("01J0000000000000000000001A").expect("ulid"),
+            tenant("tenant-oracle-accepted-concurrent"),
+        )
+        .await;
+        leg.clear().await;
+        assert_mark_fire_replayed_is_idempotent_under_concurrency(
+            std::sync::Arc::clone(&leg.repo),
+            TriggerId::parse("01J0000000000000000000001B").expect("ulid"),
+            tenant("tenant-oracle-replayed-concurrent"),
+        )
+        .await;
+        leg.clear().await;
+    }
 }
 
 mod manual_fire_claim_contract {
@@ -5433,6 +5607,19 @@ mod manual_fire_claim_contract {
         assert_stale_manual_run_does_not_change_scheduled_settlement(&repo).await;
         super::clear_postgres_triggers(&pool).await;
     }
+
+    #[tokio::test]
+    async fn oracle_manual_fire_claim_contract() {
+        let Some(leg) = super::oracle_repo_or_skip().await else {
+            return;
+        };
+        assert_manual_fire_claim_contract(&*leg.repo).await;
+        leg.clear().await;
+        assert_manual_and_scheduled_same_slot_remain_distinct(&*leg.repo).await;
+        leg.clear().await;
+        assert_stale_manual_run_does_not_change_scheduled_settlement(&*leg.repo).await;
+        leg.clear().await;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -5570,6 +5757,15 @@ mod find_trigger_run_by_thread_id_contract {
         repo.run_migrations().await.expect("run migrations");
         assert_find_trigger_run_by_thread_id_contract(&repo).await;
         super::clear_postgres_triggers(&pool).await;
+    }
+
+    #[tokio::test]
+    async fn oracle_find_trigger_run_by_thread_id() {
+        let Some(leg) = super::oracle_repo_or_skip().await else {
+            return;
+        };
+        assert_find_trigger_run_by_thread_id_contract(&*leg.repo).await;
+        leg.clear().await;
     }
 }
 
@@ -5733,6 +5929,17 @@ mod list_scoped_triggers_excluded_states_contract {
         repo.run_migrations().await.expect("run migrations");
         assert_list_scoped_triggers_exclusion_precedes_limit(&repo).await;
         super::clear_postgres_triggers(&pool).await;
+    }
+
+    #[tokio::test]
+    async fn oracle_list_scoped_triggers_excluded_states() {
+        let Some(leg) = super::oracle_repo_or_skip().await else {
+            return;
+        };
+        assert_list_scoped_triggers_excludes_states(&*leg.repo).await;
+        leg.clear().await;
+        assert_list_scoped_triggers_exclusion_precedes_limit(&*leg.repo).await;
+        leg.clear().await;
     }
 }
 #[tokio::test]

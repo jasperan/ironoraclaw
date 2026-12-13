@@ -26,6 +26,9 @@ ironclaw_libsql_runtime = { path = "../../substrates/ironclaw_libsql_runtime" }
 # into a `TrustedTriggerSubmitRequest`. `ironclaw_safety` is a same-layer,
 # I/O-free `substrates` leaf, so this is a peer edge, not a reach upward.
 ironclaw_safety = { path = "../../substrates/ironclaw_safety" }
+# Oracle AI Database trigger backend (ADR 0003 SQL exception, Oracle leg);
+# composition hands in the root filesystem's shared session pool.
+oracle = "0.6"
 libsql = { version = "0.9", default-features = false, features = ["core", "replication", "remote", "tls"] }
 tokio-postgres = "0.7"
 serde = { version = "1", features = ["derive"] }

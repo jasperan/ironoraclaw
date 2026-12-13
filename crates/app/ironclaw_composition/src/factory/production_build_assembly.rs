@@ -110,7 +110,14 @@ pub(super) async fn build_production_shaped(
             root,
             workspace_root,
             host_home_root,
+            oracle_database,
         } => {
+            let storage_backend_input = match oracle_database {
+                Some(config) => DurableStorageInput::Oracle(
+                    ironclaw_filesystem::OracleConnectionPool::connect(config).await?,
+                ),
+                None => DurableStorageInput::EmbeddedLibsql,
+            };
             let scheduler_wake_wiring =
                 ironclaw_turn_runner::runtime::SchedulerWakeWiring::channel();
             let runtime_policy_for_local_process = runtime_policy.clone();
@@ -128,7 +135,7 @@ pub(super) async fn build_production_shaped(
                     root,
                     workspace_root,
                     host_home_root,
-                    storage_backend_input: DurableStorageInput::EmbeddedLibsql,
+                    storage_backend_input,
                     process_journal_pool: None,
                     explicit_secret_master_key: None,
                     runtime_policy_for_local_process,
@@ -288,7 +295,7 @@ async fn build_local_storage_production_shaped(
     let trigger_repository =
         trigger_repository_for_durable_backend(&filesystem_bundle.durable_backend).await?;
     let refresh_lock_pool = match &filesystem_bundle.durable_backend {
-        DurableBackend::LibSql { .. } => None,
+        DurableBackend::LibSql { .. } | DurableBackend::Oracle(_) => None,
         DurableBackend::Postgres(pool) => Some(pool.clone()),
     };
     let event_store = match &filesystem_bundle.durable_backend {
@@ -301,6 +308,11 @@ async fn build_local_storage_production_shaped(
         DurableBackend::Postgres(pool) => {
             ironclaw_event_store::RebornEventStoreConfig::PostgresPool {
                 pool: ironclaw_filesystem::PostgresConnectionPool::new(pool.clone()),
+            }
+        }
+        DurableBackend::Oracle(filesystem) => {
+            ironclaw_event_store::RebornEventStoreConfig::OracleFilesystem {
+                filesystem: Arc::clone(filesystem),
             }
         }
     };
@@ -332,7 +344,7 @@ async fn build_local_storage_production_shaped(
                 crate::filesystem_assembly::process_journal_root_filesystem(backend)
             })?,
         ),
-        DurableBackend::Postgres(_) => None,
+        DurableBackend::Postgres(_) | DurableBackend::Oracle(_) => None,
     };
     let resource_governor =
         filesystem_resource_governor(libsql_journal_lane.as_ref().unwrap_or(&filesystem));

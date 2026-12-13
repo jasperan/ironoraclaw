@@ -198,6 +198,12 @@ DEDICATED_WORKFLOW_PREFIXES = (
     # (Same *class* as WORKSPACE_EXCLUDED_PREFIXES below; kept here because
     # renaming its reason string would churn nothing useful.)
     "harness/",
+    # IronOraClaw fork lanes, owned by `.github/workflows/conventions.yml`
+    # (the Python OCI GenAI proxy, its tests, the Oracle conventions suite)
+    # plus the OCI Terraform stack, which no Rust lane reads.
+    "oci-genai/",
+    "tests/conventions/",
+    "deploy/oci/",
 )
 # Cargo projects this workspace deliberately does not build, with no workflow
 # of their own either. No lane can be selected for them, so they select nothing
@@ -554,6 +560,16 @@ PR_STATIC_CONTROL_PATHS = {
     "ironclaw.png",
     "LICENSE-APACHE",
     "LICENSE-MIT",
+    #     IronOraClaw fork artifacts: branding, installer, Oracle setup script
+    #     and the uv pins for the Python conventions/proxy lane. No Reborn
+    #     test lane reads any of them.
+    "ironoraclaw.png",
+    "ironclaw-presentation.html",
+    "install.sh",
+    "scripts/setup-oracle.sh",
+    "pyproject.toml",
+    "uv.lock",
+    ".python-version",
     # The Reborn container startup scripts are shell, not Rust: no Reborn test
     # lane executes them. Code Style owns their fast self-tests, while
     # `platform-and-compat.yml` classifies both as Docker risk and exercises

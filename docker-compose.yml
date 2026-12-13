@@ -1,5 +1,27 @@
 # Local development only — do NOT use these credentials in production.
+#
+# IronOraClaw: `docker compose up oracle-db -d` starts Oracle AI Database Free
+# (FREEPDB1 on 127.0.0.1:1521); then run `ORACLE_PWD=... scripts/setup-oracle.sh`
+# to create the ASSM tablespace and the `ironoraclaw` user, and start the
+# runtime with DATABASE_BACKEND=oracle (see .env.example).
 services:
+  oracle-db:
+    image: container-registry.oracle.com/database/free:latest-lite
+    container_name: ironoraclaw-oracle
+    ports:
+      - "127.0.0.1:1521:1521"
+    environment:
+      ORACLE_PWD: ${ORACLE_PWD:-IronOraClaw2026}  # dev-only, change for any non-local deployment
+      ORACLE_CHARACTERSET: AL32UTF8
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'SELECT 1 FROM DUAL;' | sqlplus -s system/$${ORACLE_PWD}@localhost:1521/FREEPDB1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
+
   postgres:
     image: pgvector/pgvector:pg16
     ports:
@@ -17,4 +39,5 @@ services:
       retries: 5
 
 volumes:
+  oracle-data:
   pgdata:

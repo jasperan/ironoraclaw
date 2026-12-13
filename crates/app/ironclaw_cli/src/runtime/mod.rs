@@ -723,10 +723,14 @@ pub(crate) fn build_services_input_with_options(
         | RebornProfile::StandaloneUnrestricted
         | RebornProfile::HostedSingleTenantVolume => {
             build_standalone_local_runtime_services_input(profile, owner_id, config, options)?
+                .with_oracle_database_from_config_and_env(config_file.as_ref())
+                .context("Oracle AI Database storage")?
         }
         RebornProfile::HostedSingleTenantVolumeSandboxed
         | RebornProfile::HostedSingleTenantVolumeSandboxedRailway => {
             build_sandboxed_local_runtime_services_input(profile, owner_id, config, options)?
+                .with_oracle_database_from_config_and_env(config_file.as_ref())
+                .context("Oracle AI Database storage")?
         }
         RebornProfile::HostedSingleTenant => build_hosted_single_tenant_services_input(
             profile,
@@ -1507,7 +1511,15 @@ fn reject_unsupported_runtime_sections(
     {
         sections.push("[policy]");
     }
+    // `[storage] backend = "oracle"` is the one storage selection the local
+    // runtime profiles consume (Oracle AI Database instead of embedded libSQL).
+    let selects_oracle = file
+        .storage
+        .as_ref()
+        .and_then(|storage| storage.backend.as_ref())
+        .is_some_and(|backend| *backend == ironclaw_config::StorageBackend::Oracle);
     if file.storage.is_some()
+        && !selects_oracle
         && !matches!(
             profile,
             RebornProfile::HostedSingleTenant

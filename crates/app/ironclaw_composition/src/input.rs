@@ -328,6 +328,9 @@ pub(crate) enum RebornStorageInput {
         root: PathBuf,
         workspace_root: Option<PathBuf>,
         host_home_root: Option<PathBuf>,
+        /// Oracle AI Database replaces the embedded libSQL file as the durable
+        /// database when set (`with_oracle_database_from_config_and_env`).
+        oracle_database: Option<ironclaw_filesystem::OracleConnectConfig>,
     },
     HostedSingleTenantPostgres {
         root: PathBuf,
@@ -498,6 +501,7 @@ impl RebornHostBindings {
                 root,
                 workspace_root: None,
                 host_home_root: None,
+                oracle_database: None,
             },
         );
         match resolved_policy {
@@ -614,6 +618,37 @@ impl RebornHostBindings {
             _ => {}
         }
         self
+    }
+
+    /// Route the local runtime's durable database to Oracle AI Database when
+    /// the operator selected it: `[storage] backend = "oracle"`, or
+    /// `DATABASE_BACKEND=oracle`/`oracledb`, or any `IRONORACLAW_ORACLE_DSN` /
+    /// `IRONORACLAW_ORACLE_HOST` in the environment. `DATABASE_BACKEND=libsql`
+    /// keeps the embedded database. Non-local storage shapes are unchanged.
+    pub fn with_oracle_database_from_config_and_env(
+        mut self,
+        config_file: Option<&ironclaw_config::RebornConfigFile>,
+    ) -> Result<Self, RebornBuildError> {
+        let settings =
+            ironclaw_config::resolve_oracle_storage(config_file, |name| std::env::var(name).ok())
+                .map_err(|error| RebornBuildError::InvalidConfig {
+                reason: error.to_string(),
+            })?;
+        if let (
+            Some(settings),
+            RebornStorageInput::LocalFilesystem {
+                oracle_database, ..
+            },
+        ) = (settings, &mut self.storage)
+        {
+            *oracle_database = Some(ironclaw_filesystem::OracleConnectConfig {
+                username: settings.username,
+                password: settings.password,
+                connect_string: settings.connect_string,
+                max_connections: settings.max_connections,
+            });
+        }
+        Ok(self)
     }
 
     pub fn requires_local_runtime_confirmed_host_home_root(&self) -> bool {
@@ -1083,6 +1118,14 @@ fn resolve_postgres_storage_from_config_and_env(
         })?;
     match storage.backend.as_ref() {
         Some(StorageBackend::Postgres) => {}
+        Some(StorageBackend::Oracle) => {
+            return Err(RebornBuildError::InvalidConfig {
+                reason: format!(
+                    "profile={profile} takes a PostgreSQL pool; [storage].backend = \"oracle\" \
+                     selects Oracle AI Database for the local runtime profiles instead"
+                ),
+            });
+        }
         Some(StorageBackend::Unknown(backend)) => {
             return Err(RebornBuildError::InvalidConfig {
                 reason: format!(

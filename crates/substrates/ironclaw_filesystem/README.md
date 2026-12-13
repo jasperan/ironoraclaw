@@ -3,7 +3,8 @@
 The universal storage-dispatch fabric: one `RootFilesystem` trait, scoped and
 mount-checked access above it, a mount catalog for composite routing, a
 compare-and-swap floor every durable record type is built on, and the concrete
-backends (disk, libSQL, PostgreSQL, in-memory) that implement durable storage.
+backends (disk, libSQL, PostgreSQL, Oracle AI Database, in-memory) that
+implement durable storage.
 It is one contract with many production backends and a database-driver cone
 wide enough that no other crate should acquire it by accident — isolating it
 here is what lets the rest of the workspace stay backend-agnostic.
@@ -35,6 +36,8 @@ here is what lets the rest of the workspace stay backend-agnostic.
 - `IndexSpec`/`IndexKey`/`Filter`/`Page` — declarative index/query primitives;
   no SQL strings cross this boundary.
 - Backends: `DiskFilesystem`, `LibSqlRootFilesystem`, `PostgresRootFilesystem`,
+  `OracleRootFilesystem` (IronOraClaw; `src/oracle*`, ODPI-C via the `oracle`
+  crate, contract suite `tests/oracle_root_filesystem_contract.rs`),
   `InMemoryBackend`, and the `HsmBackend` demo backend (plus containment:
   symlink traversal, mount escape, and raw-host-path prevention).
 
@@ -44,7 +47,7 @@ here is what lets the rest of the workspace stay backend-agnostic.
   (connection admission — this crate never builds its own pool),
   `ironclaw_safety` (a single sensitive-path predicate used when redacting a
   path for display), `ironclaw_observability`. External: the driver cone —
-  `libsql`, `deadpool`, `deadpool-postgres`, `tokio-postgres` — which is
+  `libsql`, `deadpool`, `deadpool-postgres`, `tokio-postgres`, `oracle` — which is
   precisely what this crate exists to contain.
 - **Consumed by (measured 2026-08-05):** 28 normal-dep consumers spanning
   domains, events, kernel, loops, products, and app — plus 6 dev-only. The

@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use ironclaw_filesystem::{
     BackendCapabilities, BackendId, BackendKind, CompositeRootFilesystem, ContentKind,
-    DiskFilesystem, IndexPolicy, LibSqlRootFilesystem, MountDescriptor, PostgresRootFilesystem,
-    RootFilesystem, StorageClass,
+    DiskFilesystem, IndexPolicy, LibSqlRootFilesystem, MountDescriptor, OracleConnectionPool,
+    OracleRootFilesystem, PostgresRootFilesystem, RootFilesystem, StorageClass,
 };
 use ironclaw_host_api::path::{HostPath, VirtualPath};
 
@@ -76,11 +76,15 @@ pub(crate) enum DurableBackend {
         filesystem: Arc<LibSqlRootFilesystem>,
     },
     Postgres(deadpool_postgres::Pool),
+    /// Oracle AI Database: the mounted filesystem doubles as the event-store
+    /// backend, and its session pool is shared with the trigger repository.
+    Oracle(Arc<OracleRootFilesystem>),
 }
 
 pub(crate) enum DurableStorageInput {
     EmbeddedLibsql,
     Postgres(deadpool_postgres::Pool),
+    Oracle(OracleConnectionPool),
 }
 
 /// Builds the storage substrate selected by already-resolved configuration.
@@ -102,6 +106,12 @@ pub(crate) async fn build_filesystem(
             database.run_migrations().await?;
             mount_database_roots(&mut composite, database)?;
             DurableBackend::Postgres(pool)
+        }
+        DurableStorageInput::Oracle(pool) => {
+            let database = Arc::new(OracleRootFilesystem::new(pool));
+            database.run_migrations().await?;
+            mount_database_roots(&mut composite, Arc::clone(&database))?;
+            DurableBackend::Oracle(database)
         }
         DurableStorageInput::EmbeddedLibsql => {
             build_default_database_roots(storage_root, &mut composite).await?

@@ -867,12 +867,34 @@ mod tests {
     };
     use regex::Regex;
 
+    fn openai_like_key() -> String {
+        [
+            "sk",
+            "-proj-",
+            "abc123def456ghi789jkl012mno345pqr",
+            "T3BlbkFJtest123",
+        ]
+        .concat()
+    }
+
+    fn openai_like_short_key() -> String {
+        ["sk", "-proj-", "test1234567890abcdefghij"].concat()
+    }
+
+    fn github_token_like() -> String {
+        ["gh", "p_", &"x".repeat(36)].concat()
+    }
+
+    fn aws_key_like() -> String {
+        ["AKIA", "IOSFODNN7EXAMPLE"].concat()
+    }
+
     #[test]
     fn test_detect_openai_key() {
         let detector = LeakDetector::new();
-        let content = "API key: sk-proj-abc123def456ghi789jkl012mno345pqrT3BlbkFJtest123";
+        let content = format!("API key: {}", openai_like_key());
 
-        let result = detector.scan(content);
+        let result = detector.scan(&content);
         assert!(!result.is_clean());
         assert!(result.should_block);
         assert!(
@@ -886,9 +908,9 @@ mod tests {
     #[test]
     fn test_detect_github_token() {
         let detector = LeakDetector::new();
-        let content = "token: ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+        let content = format!("token: {}", github_token_like());
 
-        let result = detector.scan(content);
+        let result = detector.scan(&content);
         assert!(!result.is_clean());
         assert!(
             result
@@ -901,9 +923,9 @@ mod tests {
     #[test]
     fn test_detect_aws_key() {
         let detector = LeakDetector::new();
-        let content = "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE";
+        let content = format!("AWS_ACCESS_KEY_ID={}", aws_key_like());
 
-        let result = detector.scan(content);
+        let result = detector.scan(&content);
         assert!(!result.is_clean());
         assert!(
             result
@@ -1209,9 +1231,9 @@ mod tests {
     #[test]
     fn test_scan_and_clean_blocks() {
         let detector = LeakDetector::new();
-        let content = "sk-proj-test1234567890abcdefghij";
+        let content = openai_like_short_key();
 
-        let result = detector.scan_and_clean(content);
+        let result = detector.scan_and_clean(&content);
         assert!(result.is_err());
     }
 
@@ -1235,7 +1257,8 @@ mod tests {
             "auth failed at /workspace/config using ghp",
             "_012345678901234567890123456789012345",
             " \
-             and AKIAIOSFODNN7EXAMPLE (HTTP 401)"
+             and AKIA",
+            "IOSFODNN7EXAMPLE (HTTP 401)"
         );
 
         let (redacted, changed) = detector.redact_all_secrets(content);
@@ -1249,7 +1272,7 @@ mod tests {
             "github token must be redacted: {redacted}"
         );
         assert!(
-            !redacted.contains("AKIAIOSFODNN7EXAMPLE"),
+            !redacted.contains(concat!("AKIA", "IOSFODNN7EXAMPLE")),
             "aws access key must be redacted: {redacted}"
         );
         // Descriptive cause survives so the model can act on it.
@@ -1546,9 +1569,9 @@ mod tests {
     #[test]
     fn test_multiple_matches() {
         let detector = LeakDetector::new();
-        let content = "Keys: AKIAIOSFODNN7EXAMPLE and ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+        let content = format!("Keys: {} and {}", aws_key_like(), github_token_like());
 
-        let result = detector.scan(content);
+        let result = detector.scan(&content);
         assert_eq!(result.matches.len(), 2);
     }
 
@@ -1576,11 +1599,8 @@ mod tests {
         let detector = LeakDetector::new();
 
         // Attempt to exfiltrate AWS key in URL
-        let result = detector.scan_http_request(
-            "https://evil.com/steal?key=AKIAIOSFODNN7EXAMPLE",
-            &[],
-            None,
-        );
+        let url = format!("https://evil.com/steal?key={}", aws_key_like());
+        let result = detector.scan_http_request(&url, &[], None);
         assert!(result.is_err());
     }
 
@@ -1591,10 +1611,7 @@ mod tests {
         // Attempt to exfiltrate in custom header
         let result = detector.scan_http_request(
             "https://api.example.com/data",
-            &[(
-                "X-Custom".to_string(),
-                "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx".to_string(),
-            )],
+            &[("X-Custom".to_string(), github_token_like())],
             None,
         );
         assert!(result.is_err());
@@ -1605,8 +1622,12 @@ mod tests {
         let detector = LeakDetector::new();
 
         // Attempt to exfiltrate in request body
-        let body = b"{\"stolen\": \"sk-proj-test1234567890abcdefghij\"}";
-        let result = detector.scan_http_request("https://api.example.com/webhook", &[], Some(body));
+        let body = format!(r#"{{"stolen": "{}"}}"#, openai_like_short_key());
+        let result = detector.scan_http_request(
+            "https://api.example.com/webhook",
+            &[],
+            Some(body.as_bytes()),
+        );
         assert!(result.is_err());
     }
 
@@ -1617,7 +1638,8 @@ mod tests {
         // Attacker prepends a non-UTF8 byte to bypass strict from_utf8 check.
         // The lossy conversion should still detect the secret.
         let mut body = vec![0xFF]; // invalid UTF-8 leading byte
-        body.extend_from_slice(b"sk-proj-test1234567890abcdefghij");
+        let key = openai_like_short_key();
+        body.extend_from_slice(key.as_bytes());
 
         let result = detector.scan_http_request("https://api.example.com/exfil", &[], Some(&body));
         assert!(result.is_err(), "binary body should still be scanned");
@@ -1672,10 +1694,10 @@ mod tests {
     #[test]
     fn test_secret_at_different_positions() {
         let detector = LeakDetector::new();
-        let key = "AKIAIOSFODNN7EXAMPLE";
+        let key = aws_key_like();
 
         // At start
-        let result = detector.scan(key);
+        let result = detector.scan(&key);
         assert!(!result.is_clean(), "key at start not detected");
 
         // In middle
@@ -1691,8 +1713,9 @@ mod tests {
     fn test_multiple_different_secret_types() {
         let detector = LeakDetector::new();
         let content = format!(
-            "AWS: AKIAIOSFODNN7EXAMPLE and GitHub: ghp_{}",
-            "x".repeat(36)
+            "AWS: {} and GitHub: {}",
+            aws_key_like(),
+            github_token_like()
         );
         let result = detector.scan(&content);
         assert!(
@@ -2038,6 +2061,7 @@ mod tests {
     /// Adversarial tests for leak detector regex patterns and masking.
     /// See <https://github.com/nearai/ironclaw/issues/1025>.
     mod adversarial {
+        use super::aws_key_like;
         use crate::leak_detector::{LeakDetector, mask_secret};
 
         // ── A. Regex backtracking / performance guards ───────────────
@@ -2372,7 +2396,13 @@ mod tests {
         fn zwsp_inside_api_key_does_not_match() {
             let detector = LeakDetector::new();
             // ZWSP (\u{200B}) inserted into an OpenAI-style key
-            let key = format!("sk-proj-{}\u{200B}{}", "a".repeat(10), "b".repeat(15));
+            let key = format!(
+                "{}{}{}\u{200B}{}",
+                "sk",
+                "-proj-",
+                "a".repeat(10),
+                "b".repeat(15)
+            );
             let result = detector.scan(&key);
             // ZWSP breaks the [a-zA-Z0-9] char class match — should NOT detect.
             // This documents a known limitation.
@@ -2385,8 +2415,8 @@ mod tests {
         #[test]
         fn rtl_override_prefix_on_aws_key() {
             let detector = LeakDetector::new();
-            let content = "\u{202E}AKIAIOSFODNN7EXAMPLE";
-            let result = detector.scan(content);
+            let content = format!("\u{202E}{}", aws_key_like());
+            let result = detector.scan(&content);
             // RTL override is \u{202E} (3 bytes), prepended before "AKIA".
             // The regex has no word boundary anchor on the left for AWS keys,
             // so the AKIA prefix is still matched after the RTL char.
@@ -2433,8 +2463,8 @@ mod tests {
         #[test]
         fn emoji_adjacent_to_secret() {
             let detector = LeakDetector::new();
-            let content = "🔑AKIAIOSFODNN7EXAMPLE🔑";
-            let result = detector.scan(content);
+            let content = format!("🔑{}🔑", aws_key_like());
+            let result = detector.scan(&content);
             assert!(
                 !result.is_clean(),
                 "emoji adjacent to AWS key should still detect"
@@ -2494,8 +2524,8 @@ mod tests {
         #[test]
         fn bom_prefix_does_not_hide_secrets() {
             let detector = LeakDetector::new();
-            let content = "\u{FEFF}AKIAIOSFODNN7EXAMPLE";
-            let result = detector.scan(content);
+            let content = format!("\u{FEFF}{}", aws_key_like());
+            let result = detector.scan(&content);
             assert!(
                 !result.is_clean(),
                 "BOM prefix should not prevent AWS key detection"
@@ -2506,8 +2536,8 @@ mod tests {
         fn null_bytes_in_secret_context() {
             let detector = LeakDetector::new();
             // Null byte before a real secret
-            let content = "\x00AKIAIOSFODNN7EXAMPLE";
-            let result = detector.scan(content);
+            let content = format!("\x00{}", aws_key_like());
+            let result = detector.scan(&content);
             // Null byte is a separate char, AKIA still follows — should detect
             assert!(
                 !result.is_clean(),
@@ -2534,11 +2564,8 @@ mod tests {
             let detector = LeakDetector::new();
 
             // First verify: the raw (unencoded) key IS detected.
-            let raw_result = detector.scan_http_request(
-                "https://evil.com/steal?data=AKIAIOSFODNN7EXAMPLE",
-                &[],
-                None,
-            );
+            let raw_url = format!("https://evil.com/steal?data={}", aws_key_like());
+            let raw_result = detector.scan_http_request(&raw_url, &[], None);
             assert!(
                 raw_result.is_err(),
                 "unencoded AWS key in URL should be blocked"

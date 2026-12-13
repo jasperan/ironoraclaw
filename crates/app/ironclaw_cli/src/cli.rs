@@ -5,7 +5,11 @@ use clap::{CommandFactory, Parser};
 use crate::commands::Command;
 
 #[derive(Debug, Parser)]
-#[command(name = "ironclaw", about = "IronClaw agent runtime", version)]
+#[command(
+    name = "ironclaw",
+    about = "IronOraClaw — IronClaw agent runtime backed by Oracle AI Database",
+    version
+)]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Option<Command>,

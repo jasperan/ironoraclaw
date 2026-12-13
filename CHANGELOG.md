@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- IronOraClaw: Oracle AI Database storage backend for the local runtime
+  (`DATABASE_BACKEND=oracle`, `IRONORACLAW_ORACLE_*`, or `[storage] backend =
+  "oracle"`): `OracleRootFilesystem` (CAS records, events, sequences,
+  transactions, full-text and `VECTOR_DISTANCE` search), `OracleTriggerRepository`,
+  and the Oracle event-store arm.
+
 ## [1.3.0] - 2026-08-19
 
 Stable promotion of `1.3.0-rc.2`, including the upgrade and container fixes

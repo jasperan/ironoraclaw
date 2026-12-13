@@ -1,69 +1,168 @@
 <p align="center">
-  <img src="ironclaw.png?v=2" alt="IronClaw" width="200"/>
+  <img src="ironoraclaw.png?v=2" alt="IronOraClaw" width="200"/>
 </p>
 
-<h1 align="center">IronClaw</h1>
+<h1 align="center">IronOraClaw</h1>
 
 <p align="center">
-  <strong>Your secure personal AI assistant, always on your side</strong>
+  <strong>Oracle AI Database-powered secure personal AI assistant.</strong> Iron-clad security. Oracle-grade persistence.
 </p>
 
 <p align="center">
-  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache%202.0-blue.svg" alt="License: MIT OR Apache-2.0" /></a>
-  <a href="https://t.me/ironclawAI"><img src="https://img.shields.io/badge/Telegram-%40ironclawAI-26A5E4?style=flat&logo=telegram&logoColor=white" alt="Telegram: @ironclawAI" /></a>
-  <a href="https://www.reddit.com/r/ironclawAI/"><img src="https://img.shields.io/badge/Reddit-r%2FironclawAI-FF4500?style=flat&logo=reddit&logoColor=white" alt="Reddit: r/ironclawAI" /></a>
-  <a href="https://gitcgr.com/nearai/ironclaw">
-    <img src="https://gitcgr.com/badge/nearai/ironclaw.svg" alt="gitcgr" />
+  <img src="https://img.shields.io/badge/Rust-1.98-DEA584?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 1.98" />
+  <img src="https://img.shields.io/badge/Oracle_AI_Database-26ai_Free-F80000?style=for-the-badge&logo=oracle&logoColor=white" alt="Oracle AI Database 26ai Free" />
+  <img src="https://img.shields.io/badge/backend-Ollama-black?style=for-the-badge" alt="Ollama" />
+  <a href="https://docs.oracle.com/en-us/iaas/Content/generative-ai/home.htm"><img src="https://img.shields.io/badge/OCI-GenAI-F80000.svg?style=for-the-badge&logo=oracle&logoColor=white" alt="OCI GenAI" /></a>
+  <a href="LICENSE-APACHE"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache%202.0-blue.svg?style=for-the-badge" alt="License: MIT OR Apache-2.0" /></a>
+</p>
+
+<p align="center">
+  <a href="https://cloud.oracle.com/resourcemanager/stacks/create?zipUrl=https://github.com/jasperan/ironoraclaw/raw/main/deploy/oci/orm/ironoraclaw-orm.zip">
+    <img src="https://oci-resourcemanager-plugin.plugins.oci.oraclecloud.com/latest/deploy-to-oracle-cloud.svg" alt="Deploy to Oracle Cloud"/>
   </a>
-</p>
-
-<p align="center">
-  <a href="README.md">English</a> |
-  <a href="README.zh-CN.md">简体中文</a> |
-  <a href="README.ru.md">Русский</a> |
-  <a href="README.ja.md">日本語</a> |
-  <a href="README.ko.md">한국어</a>
-</p>
-
-<p align="center">
-  <a href="#quick-start">Quick Start</a> •
-  <a href="#philosophy">Philosophy</a> •
-  <a href="#features">Features</a> •
-  <a href="#installation">Installation</a> •
-  <a href="#configuration">Configuration</a> •
-  <a href="#security">Security</a> •
-  <a href="#architecture">Architecture</a>
 </p>
 
 ---
 
-## Quick Start
+IronOraClaw is [IronClaw](https://github.com/nearai/ironclaw) with **Oracle AI
+Database** as its durable storage plane. IronClaw's Reborn architecture routes
+every durable byte through one storage contract (`RootFilesystem`); IronOraClaw
+adds a native Oracle implementation of that contract, so conversations,
+transcripts, memory documents, events, projections and scheduled triggers all
+live in Oracle, with in-database full-text matching and **AI Vector Search**
+for semantic recall.
 
-Choose an `ironclaw-v*` tag from the [Releases page](https://github.com/nearai/ironclaw/releases/),
-then install it on macOS, Linux, or Windows/WSL. Replace `X.Y.Z` with the
-selected version, including any prerelease suffix:
+## Architecture at a Glance
+
+> **Full interactive presentation**: Open [`ironclaw-presentation.html`](ironclaw-presentation.html) in your browser for all slides with animations and keyboard navigation. (The deck predates the Reborn rewrite; the storage story below is current.)
+
+<table>
+<tr>
+<td align="center"><strong>Title</strong><br><img src="docs/slides/01-title.jpg" alt="IronOraClaw Title" width="400"/></td>
+<td align="center"><strong>The Pitch</strong><br><img src="docs/slides/02-pitch.jpg" alt="The Pitch" width="400"/></td>
+</tr>
+<tr>
+<td align="center"><strong>System Overview</strong><br><img src="docs/slides/04-architecture.jpg" alt="Architecture" width="400"/></td>
+<td align="center"><strong>Channels</strong><br><img src="docs/slides/09-channels.jpg" alt="Channels" width="400"/></td>
+</tr>
+<tr>
+<td align="center"><strong>Defense in Depth</strong><br><img src="docs/slides/18-safety.jpg" alt="Safety" width="400"/></td>
+<td align="center"><strong>Core Traits</strong><br><img src="docs/slides/25-traits.jpg" alt="Core Traits" width="400"/></td>
+</tr>
+</table>
+
+## What lives in Oracle AI Database
+
+| Reborn surface | Oracle implementation |
+|---|---|
+| Storage fabric (`RootFilesystem`: records, CAS versions, directory listings, atomic subtree creation, multi-key transactions) | `OracleRootFilesystem` (`crates/substrates/ironclaw_filesystem/src/oracle*`) — `MERGE` upserts, optimistic CAS on a version column, `SELECT … FOR UPDATE` transactions |
+| Threads, transcripts, memory documents, projects, skills, notifications, outbound state | Domain stores mounted on the Oracle filesystem (`/tenants`, `/engine`, …) |
+| Full-text search (`Fts` / `FtsRanked` filters) | Whole-token `REGEXP_LIKE` candidate selection in SQL, ranked with the shared term-coverage score |
+| Semantic recall (`VectorNearest`) | `VECTOR` column + `VECTOR_DISTANCE(…, COSINE)` (exact cosine fallback on non-ASSM tablespaces) |
+| Durable event log, ordered projections, sequences | Oracle-backed event stores (`RebornEventStoreConfig::OracleFilesystem`) |
+| Scheduled triggers (cron, fire claims, run history) | `OracleTriggerRepository` (`crates/domains/ironclaw_triggers/src/oracle.rs`) |
+
+Why Oracle AI Database:
+
+- **AI Vector Search**: semantic recall via `VECTOR_DISTANCE()` next to the
+  relational data, in the same transaction.
+- **In-database search**: full-text matching over memory and transcripts runs
+  in SQL, next to the JSON indexes.
+- **ACID transactions**: CAS updates and multi-record invariants commit or roll
+  back together; no data loss on crash.
+- **Tenant isolation**: every record is scoped by its Reborn mount path.
+- **One database, many surfaces**: no separate vector store, queue or search
+  index to operate.
+
+The schema is created idempotently on startup; there is no separate migration
+command.
+
+## Quick Start (Oracle AI Database)
+
+Prerequisites: Rust 1.98 (pinned by `rust-toolchain.toml`), Node.js 22 with
+Corepack/pnpm (WebUI bundle), Docker or Podman, and
+[Oracle Instant Client](https://www.oracle.com/database/technologies/instant-client.html)
+on `LD_LIBRARY_PATH` (the `oracle` crate loads `libclntsh` at runtime).
 
 ```bash
-IRONCLAW_RELEASE_TAG=ironclaw-vX.Y.Z
-curl --proto '=https' --tlsv1.2 -LsSf \
-  "https://github.com/nearai/ironclaw/releases/download/${IRONCLAW_RELEASE_TAG}/ironclaw-installer.sh" | sh
+# 1. Build (or: curl -fsSL https://raw.githubusercontent.com/jasperan/ironoraclaw/main/install.sh | bash)
+git clone https://github.com/jasperan/ironoraclaw.git && cd ironoraclaw
+corepack enable pnpm
+cargo build --release -p ironclaw
+ln -sf "$PWD/target/release/ironclaw" ~/.local/bin/ironoraclaw
+
+# 2. Start Oracle AI Database 26ai Free and create the ironoraclaw user
+export ORACLE_PWD='choose-a-strong-password'
+docker compose up oracle-db -d
+./scripts/setup-oracle.sh
+
+# 3. Point IronOraClaw at Oracle and onboard
+export DATABASE_BACKEND=oracle
+export IRONORACLAW_ORACLE_HOST=localhost IRONORACLAW_ORACLE_SERVICE=FREEPDB1
+export IRONORACLAW_ORACLE_USER=ironoraclaw IRONORACLAW_ORACLE_PASSWORD="$ORACLE_PWD"
+ironoraclaw onboard
+ironoraclaw serve
 ```
 
-Then run the guided setup:
+The shipping binary keeps upstream's name, `ironclaw` (release, Docker and
+smoke-test lanes pin it); `ironoraclaw` is installed as an alias and the CLI
+help identifies itself as IronOraClaw.
+
+### Selecting the backend
+
+Oracle is opt-in for the local runtime profiles; without it the runtime keeps
+upstream's embedded libSQL database.
+
+| Setting | Meaning |
+|---|---|
+| `DATABASE_BACKEND=oracle` (or `oracledb`) | Use Oracle AI Database. `DATABASE_BACKEND=libsql` forces the embedded default. |
+| `[storage] backend = "oracle"` in `config.toml` | Same, from the boot config. |
+| `IRONORACLAW_ORACLE_DSN` | Easy Connect string, TNS alias or Autonomous Database DSN (selects Oracle when set; wins over host/port/service). |
+| `IRONORACLAW_ORACLE_HOST` / `_PORT` / `_SERVICE` | Easy Connect parts (defaults `localhost` / `1521` / `FREEPDB1`; a host selects Oracle). |
+| `IRONORACLAW_ORACLE_USER` / `_PASSWORD` | Credentials (user defaults to `ironoraclaw`; the password is required). |
+| `IRONORACLAW_ORACLE_POOL_MAX` | Session pool size (default 8). |
+
+For Autonomous AI Database set `IRONORACLAW_ORACLE_DSN` to the wallet's service
+alias and `TNS_ADMIN` to the unzipped wallet directory.
+
+### Oracle integration tests
 
 ```bash
-ironclaw onboard
+export LD_LIBRARY_PATH=/path/to/instantclient
+export IRONORACLAW_TEST_ORACLE_CONNECT=localhost:1521/FREEPDB1
+export IRONORACLAW_TEST_ORACLE_USER=ironoraclaw IRONORACLAW_TEST_ORACLE_PASSWORD=...
+cargo test -p ironclaw_filesystem --test oracle_root_filesystem_contract
+cargo test -p ironclaw_triggers --test repository_contract oracle
+python3 -m unittest discover -s tests/conventions -v
 ```
 
-Choose an LLM provider, enter its API key in the hidden prompt, and accept the
-default model or enter another one. IronClaw provisions its local configuration,
-encrypted credential store, and WebUI login token. On macOS and Linux it also
-installs and starts the background service, then prints a link that opens the
-WebUI.
+Without `IRONORACLAW_TEST_ORACLE_CONNECT` the Oracle legs skip, like upstream's
+Docker-gated PostgreSQL legs.
 
-Use `ironclaw status` to check the service and print the login link again.
-Windows users can start the WebUI in the foreground with `ironclaw serve`.
-See [Installation](#installation) for Windows installers and source builds.
+## OCI Generative AI (Optional)
+
+IronOraClaw can optionally use **OCI Generative AI** as an LLM backend through
+the bundled OpenAI-compatible proxy in [`oci-genai/`](oci-genai/README.md).
+Ollama remains the default local backend.
+
+- **Enterprise models**: xAI Grok, Meta Llama, Cohere and others through OCI.
+- **OCI-native auth**: uses your `~/.oci/config` profile.
+- **Same region as your database**: inference and storage side by side.
+
+```bash
+cd oci-genai && uv run --with-requirements requirements.txt python proxy.py   # http://localhost:9999/v1
+export LLM_BACKEND=openai_compatible LLM_BASE_URL=http://localhost:9999/v1
+export LLM_MODEL=meta.llama-3.3-70b-instruct
+```
+
+The proxy enforces origin checks and a bearer token; see
+[`oci-genai/README.md`](oci-genai/README.md).
+
+## Deploy to Oracle Cloud
+
+The Resource Manager stack in [`deploy/oci/`](deploy/oci/) provisions an Oracle
+Linux instance with Ollama, Oracle AI Database 26ai Free (or Autonomous AI
+Database), builds IronOraClaw and runs `ironoraclaw serve` as a systemd service.
 
 ## Philosophy
 
@@ -108,54 +207,6 @@ IronClaw is the AI assistant you can actually trust with your personal and profe
 - **Hybrid Search** - Full-text + vector search using Reciprocal Rank Fusion
 - **Workspace Filesystem** - Flexible path-based storage for notes, logs, and context
 - **Identity Files** - Maintain consistent personality and preferences across sessions
-
-## Installation
-
-The [Releases page](https://github.com/nearai/ironclaw/releases/) provides
-pre-built binaries and installers.
-
-<details>
-  <summary>Install via Windows Installer (Windows)</summary>
-
-Open the selected `ironclaw-v*` release, download
-`ironclaw-x86_64-pc-windows-msvc.msi`, and run it.
-
-</details>
-
-<details>
-  <summary>Install via PowerShell script (Windows)</summary>
-
-```powershell
-$IronClawReleaseTag = "ironclaw-vX.Y.Z"
-irm "https://github.com/nearai/ironclaw/releases/download/$IronClawReleaseTag/ironclaw-installer.ps1" | iex
-```
-
-</details>
-
-<details>
-  <summary>Install via shell script (macOS, Linux, Windows/WSL)</summary>
-
-```bash
-IRONCLAW_RELEASE_TAG=ironclaw-vX.Y.Z
-curl --proto '=https' --tlsv1.2 -LsSf \
-  "https://github.com/nearai/ironclaw/releases/download/${IRONCLAW_RELEASE_TAG}/ironclaw-installer.sh" | sh
-```
-
-</details>
-
-<details>
-  <summary>Build and install from source</summary>
-
-Source builds require Rust 1.96+ and Node.js 22+ with Corepack/pnpm.
-
-```bash
-git clone https://github.com/nearai/ironclaw.git
-cd ironclaw
-corepack enable pnpm
-cargo install --locked --path crates/app/ironclaw_cli
-```
-
-</details>
 
 ## Configuration
 
@@ -322,7 +373,11 @@ cargo test test_name
 
 - **Channels**: See [docs/channels/overview.mdx](docs/channels/overview.mdx) for setup of Telegram, Discord, and other channels.
 
-## OpenClaw Heritage
+## Upstream heritage
+
+IronOraClaw tracks [nearai/ironclaw](https://github.com/nearai/ironclaw) `main` and re-applies the Oracle layer on each sync.
+
+### OpenClaw heritage
 
 IronClaw is a Rust reimplementation inspired by [OpenClaw](https://github.com/openclaw/openclaw). See [FEATURE_PARITY.md](FEATURE_PARITY.md) for the complete tracking matrix.
 
@@ -333,6 +388,18 @@ Key differences:
 - **PostgreSQL vs SQLite** - Production-ready persistence
 - **Security-first design** - Multiple defense layers, credential protection
 
+## Sister Projects
+
+- [PicoOraClaw](https://github.com/jasperan/picooraclaw) -- Go-based, same Oracle pattern
+- [ZeroOraClaw](https://github.com/jasperan/zerooraclaw) -- Rust-based, zero-overhead agent
+- [OracLaw](https://github.com/jasperan/oraclaw) -- TypeScript + Python sidecar
+- [TinyOraClaw](https://github.com/jasperan/tinyoraclaw) -- TypeScript multi-agent
+
+## Credits
+
+- [IronClaw](https://github.com/nearai/ironclaw) -- the secure Rust AI assistant this project is built on
+- [Oracle AI Database](https://www.oracle.com/database/) -- the durable storage backbone
+
 ## License
 
 Licensed under either of:
@@ -341,3 +408,13 @@ Licensed under either of:
 - MIT License ([LICENSE-MIT](LICENSE-MIT))
 
 at your option.
+
+---
+
+<div align="center">
+
+[![GitHub](https://img.shields.io/badge/GitHub-jasperan-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/jasperan)&nbsp;
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-jasperan-0077B5?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/jasperan/)&nbsp;
+[![Oracle](https://img.shields.io/badge/Oracle_AI_Database-26ai_Free-F80000?style=for-the-badge&logo=oracle&logoColor=white)](https://www.oracle.com/database/free/)
+
+</div>

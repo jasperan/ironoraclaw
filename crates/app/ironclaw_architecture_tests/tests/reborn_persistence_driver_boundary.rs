@@ -112,6 +112,14 @@ const ADDITIONAL_DRIVER_ALLOWLISTS: &[(&str, &[&str])] = &[
             "ironclaw_stress",
         ],
     ),
+    (
+        // ironoraclaw: the Oracle AI Database driver (ODPI-C). The root
+        // filesystem owns the session pool; the trigger repository (ADR 0003's
+        // hand-written-SQL exception) borrows it. Composition passes the pool
+        // through without naming the driver.
+        "oracle",
+        &["ironclaw_filesystem", "ironclaw_triggers"],
+    ),
 ];
 
 #[test]

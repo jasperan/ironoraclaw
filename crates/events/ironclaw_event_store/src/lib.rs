@@ -166,6 +166,12 @@ pub enum RebornEventStoreConfig {
         filesystem: Arc<ironclaw_filesystem::LibSqlRootFilesystem>,
         path_or_url: String,
     },
+    /// Oracle AI Database backend using the already-opened, already-migrated
+    /// root filesystem composition mounted, so event and audit logs live in
+    /// the same schema (and session pool) as every other durable record.
+    OracleFilesystem {
+        filesystem: Arc<ironclaw_filesystem::OracleRootFilesystem>,
+    },
 }
 
 /// Reborn composition profile controlling which fallbacks are legal.
@@ -279,6 +285,9 @@ pub async fn build_reborn_event_stores(
             if profile == RebornProfile::Production {
                 validate_production_libsql_target(&path_or_url)?;
             }
+            build_reborn_event_stores_from_root_filesystem(filesystem)
+        }
+        RebornEventStoreConfig::OracleFilesystem { filesystem } => {
             build_reborn_event_stores_from_root_filesystem(filesystem)
         }
     }

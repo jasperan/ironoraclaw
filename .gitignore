@@ -130,3 +130,47 @@ mutants.out.old/
 
 # Added by cleanup skill: campaign state, local-only.
 .cleanup/
+
+# IronOraClaw / local agent tooling (never tracked)
+.claude.json
+.agents/
+.crush/
+.openhands/
+.pi/
+.serena/
+/worktrees/
+.mcp/
+.omo/
+.ckg/
+.smart_goal_state.json
+.codex
+.venv/
+oci-genai/.venv/
+
+# Local planning / QA output
+docs/plans/
+dogfood-output/
+.playwright-mcp/
+task_plan.md
+findings.md
+progress.md
+TESTING_REPORT.md
+AGENT_HARNESS_ANNEX.md
+SKILLS_EXECUTION_SUMMARY.md
+*_FEATURES.md
+*_ENHANCEMENTS.md
+*_REPORT.md
+
+# Agent conversation / runtime state
+.omc/sessions/
+.omc/state/
+.omc/prd.json
+.omc/progress.txt
+.omc/project-memory.json
+.omc/notepad.md
+.omx/logs/
+.omx/state/
+.omx/metrics.json
+.omx/context/
+.omx/plans/
+.claude/launch.json

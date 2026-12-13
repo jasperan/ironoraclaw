@@ -22,7 +22,9 @@ SQL exception.
   (deterministic from `(tenant_id, trigger_id, fire_slot)`), `TriggerState`,
   `TriggerRunRecord`, `TriggerError`.
 - `TriggerRepository` + implementations: `LibSqlTriggerRepository`,
-  `PostgresTriggerRepository` (both ship; ADR 0003), and
+  `PostgresTriggerRepository` (both ship; ADR 0003), `OracleTriggerRepository`
+  (IronOraClaw; same contract suite, Oracle legs gated on
+  `IRONORACLAW_TEST_ORACLE_CONNECT`), and
   `InMemoryTriggerRepository` for tests.
 - The poller tick (`worker::`): evaluation over repository / materializer
   (`TriggerPromptMaterializer`) / submitter / state-lookup ports this crate

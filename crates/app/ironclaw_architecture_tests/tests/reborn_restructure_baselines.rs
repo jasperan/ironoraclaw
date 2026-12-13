@@ -214,7 +214,11 @@ const WS0_COMPOSITION_SHARE_BP: usize = 658;
 /// into #7875. Main contributes the resource-block observer wiring and #7875
 /// adds the durable auth notification observer wiring. Both lifecycle policies
 /// remain in `ironclaw_assistant`; composition only supplies dependencies.
-const COMPOSITION_ABSOLUTE_SRC_LOC: usize = 42_935;
+/// ✎ IronOraClaw fork: re-measured 42_935 -> 43_154 on 2026-12-13 for the
+/// Oracle AI Database storage wiring (backend selection arms only; env/config
+/// resolution lives in `ironclaw_config::resolve_oracle_storage`). Moves with
+/// `scripts/ci/composition-budget.toml`'s `loc_ceiling`/`loc_observed`.
+const COMPOSITION_ABSOLUTE_SRC_LOC: usize = 43_154;
 
 /// Composition dispatch, from the same `--print` run: "composition dispatch:
 /// 827 Arc<dyn> (governed prod, excl slack/extension_host)".
