@@ -36,7 +36,7 @@ ironclaw_safety = { path = "../ironclaw_safety", version = "0.2.2" }
 # Oracle AI Database driver (ODPI-C; loads the Oracle Client library at
 # connect time). IronOraClaw's headline durable backend.
 oracle = "0.6"
-libsql = { version = "0.9", default-features = false, features = ["core", "replication", "remote", "tls"] }
+libsql = { version = "0.10", default-features = false, features = ["core", "replication", "remote", "tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -45,7 +45,7 @@ tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
 tracing = "0.1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tempfile = "3"
