@@ -936,7 +936,7 @@ mod tests {
 
     #[tokio::test]
     async fn provider_error_body_reader_stops_at_hard_cap() {
-        use tokio::io::AsyncWriteExt;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -945,6 +945,13 @@ mod tests {
         let oversized_body = vec![b'x'; MAX_PROVIDER_ERROR_BODY_BYTES + 4_096];
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.expect("accept request");
+            let mut request = Vec::new();
+            let mut buf = [0_u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = socket.read(&mut buf).await.expect("read request");
+                assert_ne!(read, 0, "client closed before sending request headers");
+                request.extend_from_slice(&buf[..read]);
+            }
             let headers = format!(
                 "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 oversized_body.len()

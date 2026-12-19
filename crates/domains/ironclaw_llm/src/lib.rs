@@ -114,7 +114,7 @@ pub use token_refreshing::TokenRefreshingProvider;
 use std::path::Path;
 use std::sync::Arc;
 
-use rig::client::CompletionClient;
+use rig_core::client::CompletionClient;
 use secrecy::ExposeSecret;
 
 // LlmConfig, NearAiConfig, RegistryProviderConfig, and LlmError are
@@ -353,7 +353,7 @@ fn create_openai_compat_from_registry(
     config: &RegistryProviderConfig,
     request_timeout_secs: u64,
 ) -> Result<Arc<dyn LlmProvider>, LlmError> {
-    use rig::providers::openai;
+    use rig_core::providers::openai;
 
     let mut extra_headers = reqwest::header::HeaderMap::new();
     for (key, value) in &config.extra_headers {
@@ -481,7 +481,7 @@ fn create_anthropic_from_registry(
     }
 
     use crate::config::CacheRetention;
-    use rig::providers::anthropic;
+    use rig_core::providers::anthropic;
 
     let api_key = config
         .api_key
@@ -580,8 +580,8 @@ fn create_ollama_from_registry(
     config: &RegistryProviderConfig,
     request_timeout_secs: u64,
 ) -> Result<Arc<dyn LlmProvider>, LlmError> {
-    use rig::client::Nothing;
-    use rig::providers::ollama;
+    use rig_core::client::Nothing;
+    use rig_core::providers::ollama;
 
     let client: ollama::Client = ollama::Client::builder()
         .base_url(&config.base_url)
@@ -648,7 +648,7 @@ fn create_deepseek_from_registry(
     config: &RegistryProviderConfig,
     request_timeout_secs: u64,
 ) -> Result<Arc<dyn LlmProvider>, LlmError> {
-    use rig::providers::deepseek;
+    use rig_core::providers::deepseek;
 
     let api_key = config
         .api_key
@@ -708,7 +708,7 @@ fn create_openrouter_from_registry(
     config: &RegistryProviderConfig,
     request_timeout_secs: u64,
 ) -> Result<Arc<dyn LlmProvider>, LlmError> {
-    use rig::providers::openrouter;
+    use rig_core::providers::openrouter;
 
     let api_key = config
         .api_key
@@ -807,7 +807,7 @@ fn create_gemini_from_registry(
     config: &RegistryProviderConfig,
     request_timeout_secs: u64,
 ) -> Result<Arc<dyn LlmProvider>, LlmError> {
-    use rig::providers::gemini;
+    use rig_core::providers::gemini;
 
     let api_key = config
         .api_key

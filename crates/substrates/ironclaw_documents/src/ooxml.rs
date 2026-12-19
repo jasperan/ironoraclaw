@@ -74,7 +74,13 @@ impl OoxmlPackage {
             if file.is_dir() {
                 continue;
             }
-            let name = file.name().to_string();
+            let name = file
+                .name()
+                .map_err(|source| DocumentError::OoxmlArchive {
+                    operation: "read archive entry name",
+                    source,
+                })?
+                .to_string();
             // The declared size is a hint a hostile archive can lie about, so
             // it is only a fast pre-check; `take` below enforces the real cap
             // against bytes actually read.
@@ -171,7 +177,7 @@ impl OoxmlPackage {
         let mut cursor = Cursor::new(Vec::new());
         {
             let mut zip = zip::ZipWriter::new(&mut cursor);
-            let options: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default()
+            let options: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default()
                 .compression_method(zip::CompressionMethod::Deflated)
                 .last_modified_time(
                     zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0)
@@ -326,8 +332,8 @@ where
 /// OOXML producers vary the prefix they bind (`w:p` vs `w14:p` vs a default
 /// namespace), so matching on the local name is what makes the editors work on
 /// documents from more than one producer.
-pub(crate) fn local_name(raw: &[u8]) -> &[u8] {
-    match raw.iter().position(|byte| *byte == b':') {
+pub(crate) fn local_name(raw: &str) -> &str {
+    match raw.find(':') {
         Some(index) => &raw[index + 1..],
         None => raw,
     }
@@ -341,7 +347,7 @@ mod tests {
         let mut cursor = Cursor::new(Vec::new());
         {
             let mut zip = zip::ZipWriter::new(&mut cursor);
-            let options: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
+            let options: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default();
             for (name, bytes) in entries {
                 zip.start_file(*name, options).unwrap();
                 zip.write_all(bytes).unwrap();
@@ -413,7 +419,7 @@ mod tests {
         let xml = "<root><keep/><drop/></root>";
         let out = transform_xml(xml, |event| {
             if let Event::Empty(tag) = event
-                && local_name(tag.name().as_ref()) == b"drop"
+                && local_name(tag.name().as_ref()) == "drop"
             {
                 return Ok(EventAction::Drop);
             }
@@ -432,8 +438,8 @@ mod tests {
 
     #[test]
     fn local_name_strips_any_producer_prefix() {
-        assert_eq!(local_name(b"w:ins"), b"ins");
-        assert_eq!(local_name(b"ins"), b"ins");
-        assert_eq!(local_name(b"w14:paraId"), b"paraId");
+        assert_eq!(local_name("w:ins"), "ins");
+        assert_eq!(local_name("ins"), "ins");
+        assert_eq!(local_name("w14:paraId"), "paraId");
     }
 }

@@ -48,7 +48,10 @@ pub(super) fn extract_skill_bundle(
                     RuntimeDispatchErrorKind::OutputTooLarge,
                 ));
             }
-            raw_paths.push(normalize_archive_path(Path::new(file.name()))?);
+            let name = file.name().map_err(|_| {
+                SkillManagementCapabilityError::new(RuntimeDispatchErrorKind::OperationFailed)
+            })?;
+            raw_paths.push(normalize_archive_path(Path::new(name.as_ref()))?);
         }
     }
     let strip_root = strip_common_archive_root(&raw_paths);
@@ -69,7 +72,12 @@ pub(super) fn extract_skill_bundle(
                 RuntimeDispatchErrorKind::OutputTooLarge,
             ));
         }
-        let entry_name = file.name().to_string();
+        let entry_name = file
+            .name()
+            .map_err(|_| {
+                SkillManagementCapabilityError::new(RuntimeDispatchErrorKind::OperationFailed)
+            })?
+            .into_owned();
         let mut path = normalize_archive_path(Path::new(&entry_name))?;
         if let Some(root) = &strip_root
             && let Ok(stripped) = path.strip_prefix(root)

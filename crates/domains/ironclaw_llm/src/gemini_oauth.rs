@@ -2282,7 +2282,7 @@ mod tests {
 
     #[tokio::test]
     async fn adapter_response_path_maps_oauth_http_413_to_context_overflow() {
-        use tokio::io::AsyncWriteExt;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
 
         let provider = GeminiOauthProvider::new(GeminiOauthConfig {
@@ -2300,6 +2300,13 @@ mod tests {
         );
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.expect("accept request");
+            let mut request = Vec::new();
+            let mut buf = [0_u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = socket.read(&mut buf).await.expect("read request");
+                assert_ne!(read, 0, "client closed before sending request headers");
+                request.extend_from_slice(&buf[..read]);
+            }
             let response = format!(
                 "HTTP/1.1 413 Payload Too Large\r\ncontent-type: application/json\r\n\
                  content-length: {}\r\n\r\n{body}",
@@ -2325,7 +2332,7 @@ mod tests {
 
     #[tokio::test]
     async fn non_sse_error_does_not_erase_last_cloud_code_response_metadata() {
-        use tokio::io::AsyncWriteExt;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
 
         let provider = GeminiOauthProvider::new(GeminiOauthConfig {
@@ -2349,6 +2356,13 @@ mod tests {
         );
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.expect("accept request");
+            let mut request = Vec::new();
+            let mut buf = [0_u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = socket.read(&mut buf).await.expect("read request");
+                assert_ne!(read, 0, "client closed before sending request headers");
+                request.extend_from_slice(&buf[..read]);
+            }
             let response = format!(
                 "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\n\
                  content-length: {}\r\n\r\n{body}",

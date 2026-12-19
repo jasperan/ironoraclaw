@@ -7,21 +7,18 @@
 use crate::config::CacheRetention;
 use async_trait::async_trait;
 use futures::StreamExt;
-use rig::OneOrMany;
-use rig::completion::{
-    AssistantContent, CompletionModel, CompletionRequest as RigRequest, GetTokenUsage,
+use rig_core::completion::{
+    AssistantContent, CompletionModel, CompletionRequest as RigRequest,
     ToolDefinition as RigToolDefinition, Usage as RigUsage,
 };
-use rig::message::{
+use rig_core::message::{
     DocumentSourceKind, Image, ImageDetail, ImageMediaType, Message as RigMessage, MimeType,
-    ToolChoice as RigToolChoice, ToolFunction, ToolResult as RigToolResult, ToolResultContent,
-    UserContent,
+    ProviderCallId, ToolCallId, ToolChoice as RigToolChoice, ToolFunction,
+    ToolResult as RigToolResult, ToolResultContent, UserContent,
 };
-use rig::streaming::{StreamedAssistantContent, StreamingCompletionResponse};
+use rig_core::streaming::{StreamedAssistantContent, StreamingCompletionResponse};
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
 use std::collections::HashSet;
@@ -433,7 +430,7 @@ impl<M: CompletionModel> RigAdapter<M> {
 
     async fn drain_streaming_response(
         &self,
-        mut stream: StreamingCompletionResponse<M::StreamingResponse>,
+        mut stream: StreamingCompletionResponse,
         sink: std::sync::Arc<dyn CompletionStreamSink>,
     ) -> Result<DrainedStreamingResponse, LlmError> {
         let mut streamed_reasoning = StreamedReasoningAccumulator::default();
@@ -442,11 +439,15 @@ impl<M: CompletionModel> RigAdapter<M> {
                 StreamedAssistantContent::Text(text) if !text.text.is_empty() => {
                     sink.text_delta(text.text).await;
                 }
-                StreamedAssistantContent::Reasoning(reasoning) => {
+                StreamedAssistantContent::Reasoning { reasoning, .. } => {
                     streamed_reasoning.push_reasoning(&reasoning);
                 }
-                StreamedAssistantContent::ReasoningDelta { id, reasoning } => {
-                    streamed_reasoning.push_delta(id, reasoning);
+                StreamedAssistantContent::ReasoningDelta {
+                    provider_id,
+                    reasoning,
+                    ..
+                } => {
+                    streamed_reasoning.push_delta(provider_id, reasoning);
                 }
                 _ => {}
             }
@@ -475,8 +476,9 @@ impl<M: CompletionModel> RigAdapter<M> {
                 reason: "stream ended before the provider's terminal frame".to_string(),
             });
         };
-        let usage = terminal_frame.token_usage().unwrap_or_default();
-        let raw_terminal_frame = serialize_raw_response(terminal_frame);
+        let usage = terminal_frame.usage;
+        let raw_terminal_frame =
+            (!terminal_frame.raw.is_null()).then(|| terminal_frame.raw.clone());
         let cache_creation_input_tokens = extract_cache_creation(raw_terminal_frame.as_ref());
         let provider_finish = extract_finish_reason(raw_terminal_frame.as_ref());
         // Note: in rig-core 0.36 only Ollama's terminal frame still carries a
@@ -547,7 +549,7 @@ fn convert_messages(messages: &[ChatMessage]) -> (Option<String>, Vec<RigMessage
                 match history.last_mut() {
                     Some(RigMessage::User { content }) => content.push(reminder),
                     _ => history.push(RigMessage::User {
-                        content: OneOrMany::one(reminder),
+                        content: vec![reminder],
                     }),
                 }
             }
@@ -588,11 +590,7 @@ fn convert_messages(messages: &[ChatMessage]) -> (Option<String>, Vec<RigMessage
                             contents.push(UserContent::Image(image));
                         }
                     }
-                    if let Ok(many) = OneOrMany::many(contents) {
-                        history.push(RigMessage::User { content: many });
-                    } else {
-                        history.push(RigMessage::user(&msg.content));
-                    }
+                    history.push(RigMessage::User { content: contents });
                 }
             }
             crate::Role::Assistant => {
@@ -614,11 +612,13 @@ fn convert_messages(messages: &[ChatMessage]) -> (Option<String>, Vec<RigMessage
                     for (idx, tc) in tool_calls.iter().enumerate() {
                         let tool_call_id =
                             normalized_tool_call_id(Some(tc.id.as_str()), history.len() + idx);
-                        let mut rig_tc = rig::message::ToolCall::new(
-                            tool_call_id.clone(),
+                        let mut rig_tc = rig_core::message::ToolCall::new(
+                            ToolCallId::new_or_mint(tool_call_id.clone()),
                             ToolFunction::new(tc.name.clone(), tc.arguments.clone()),
-                        )
-                        .with_call_id(tool_call_id);
+                        );
+                        if let Some(provider) = ProviderCallId::new(tool_call_id) {
+                            rig_tc = rig_tc.with_provider(provider);
+                        }
                         // Echo provider-emitted per-tool-call signatures back
                         // (Gemini's `thought_signature`). The reviewer's
                         // motivating example: a signed Gemini `functionCall`
@@ -631,14 +631,14 @@ fn convert_messages(messages: &[ChatMessage]) -> (Option<String>, Vec<RigMessage
                         }
                         contents.push(AssistantContent::ToolCall(rig_tc));
                     }
-                    if let Ok(many) = OneOrMany::many(contents) {
-                        history.push(RigMessage::Assistant {
-                            id: None,
-                            content: many,
-                        });
-                    } else {
+                    if contents.is_empty() {
                         // Shouldn't happen but fall back to text
                         history.push(RigMessage::assistant(&msg.content));
+                    } else {
+                        history.push(RigMessage::Assistant {
+                            id: None,
+                            content: contents,
+                        });
                     }
                 } else if message_has_reasoning(msg) {
                     // Assistant message with reasoning but no tool calls
@@ -653,10 +653,10 @@ fn convert_messages(messages: &[ChatMessage]) -> (Option<String>, Vec<RigMessage
                     if let Some(reasoning) = assistant_reasoning_content(msg) {
                         contents.push(reasoning);
                     }
-                    if let Ok(many) = OneOrMany::many(contents) {
+                    if !contents.is_empty() {
                         history.push(RigMessage::Assistant {
                             id: None,
-                            content: many,
+                            content: contents,
                         });
                     }
                 } else {
@@ -676,9 +676,10 @@ fn convert_messages(messages: &[ChatMessage]) -> (Option<String>, Vec<RigMessage
                 // multiple consecutive User messages (which Anthropic rejects).
                 let tool_id = normalized_tool_call_id(msg.tool_call_id.as_deref(), history.len());
                 let tool_result = UserContent::ToolResult(RigToolResult {
-                    id: tool_id.clone(),
-                    call_id: Some(tool_id),
-                    content: OneOrMany::one(ToolResultContent::text(&msg.content)),
+                    call: ToolCallId::new_or_mint(tool_id.clone()),
+                    provider: ProviderCallId::new(tool_id),
+                    name: msg.name.clone().unwrap_or_default(),
+                    content: vec![ToolResultContent::text(&msg.content)],
                 });
 
                 let should_merge = matches!(
@@ -692,7 +693,7 @@ fn convert_messages(messages: &[ChatMessage]) -> (Option<String>, Vec<RigMessage
                     }
                 } else {
                     history.push(RigMessage::User {
-                        content: OneOrMany::one(tool_result),
+                        content: vec![tool_result],
                     });
                 }
             }
@@ -811,55 +812,56 @@ fn assistant_reasoning_content(msg: &ChatMessage) -> Option<AssistantContent> {
     msg.reasoning
         .as_ref()
         .filter(|reasoning| !reasoning.trim().is_empty())
-        .map(|reasoning| AssistantContent::Reasoning(rig::message::Reasoning::new(reasoning)))
+        .map(|reasoning| AssistantContent::Reasoning(rig_core::message::Reasoning::new(reasoning)))
 }
 
-fn iron_reasoning_to_rig(details: &IronReasoningDetails) -> rig::message::Reasoning {
-    let mut reasoning = rig::message::Reasoning::new("");
+fn iron_reasoning_to_rig(details: &IronReasoningDetails) -> rig_core::message::Reasoning {
+    let mut reasoning = rig_core::message::Reasoning::new("");
     reasoning.id = details.id.clone();
     reasoning.content = details
         .content
         .iter()
         .map(|detail| match detail {
-            IronReasoningDetail::Text { text, signature } => rig::message::ReasoningContent::Text {
-                text: text.clone(),
-                signature: signature.clone(),
-            },
+            IronReasoningDetail::Text { text, signature } => {
+                rig_core::message::ReasoningContent::Text {
+                    text: text.clone(),
+                    signature: signature.clone(),
+                }
+            }
             IronReasoningDetail::Encrypted(text) => {
-                rig::message::ReasoningContent::Encrypted(text.clone())
+                rig_core::message::ReasoningContent::Encrypted(text.clone())
             }
             IronReasoningDetail::Redacted { data } => {
-                rig::message::ReasoningContent::Redacted { data: data.clone() }
+                rig_core::message::ReasoningContent::Redacted { data: data.clone() }
             }
             IronReasoningDetail::Summary(text) => {
-                rig::message::ReasoningContent::Summary(text.clone())
+                rig_core::message::ReasoningContent::Summary(text.clone())
             }
         })
         .collect();
     reasoning
 }
 
-fn rig_reasoning_to_iron(reasoning: &rig::message::Reasoning) -> Option<IronReasoningDetails> {
+fn rig_reasoning_to_iron(reasoning: &rig_core::message::Reasoning) -> Option<IronReasoningDetails> {
     let content = reasoning
         .content
         .iter()
         .filter_map(|detail| match detail {
-            rig::message::ReasoningContent::Text { text, signature } => {
+            rig_core::message::ReasoningContent::Text { text, signature } => {
                 Some(IronReasoningDetail::Text {
                     text: text.clone(),
                     signature: signature.clone(),
                 })
             }
-            rig::message::ReasoningContent::Encrypted(text) => {
+            rig_core::message::ReasoningContent::Encrypted(text) => {
                 Some(IronReasoningDetail::Encrypted(text.clone()))
             }
-            rig::message::ReasoningContent::Redacted { data } => {
+            rig_core::message::ReasoningContent::Redacted { data } => {
                 Some(IronReasoningDetail::Redacted { data: data.clone() })
             }
-            rig::message::ReasoningContent::Summary(text) => {
+            rig_core::message::ReasoningContent::Summary(text) => {
                 Some(IronReasoningDetail::Summary(text.clone()))
             }
-            _ => None,
         })
         .collect::<Vec<_>>();
     let details = IronReasoningDetails {
@@ -881,7 +883,7 @@ fn rig_reasoning_to_iron(reasoning: &rig::message::Reasoning) -> Option<IronReas
 /// `last_reasoning_content` is round-tripped onto the last assistant message
 /// of the next request.
 fn extract_response(
-    choice: &OneOrMany<AssistantContent>,
+    choice: &[AssistantContent],
     _usage: &RigUsage,
     provider_finish: Option<FinishReason>,
 ) -> (
@@ -905,7 +907,7 @@ fn extract_response(
             AssistantContent::Text(_) => {}
             AssistantContent::ToolCall(tc) => {
                 tool_calls.push(IronToolCall {
-                    id: tc.id.clone(),
+                    id: tc.id.to_string(),
                     name: tc.function.name.clone(),
                     arguments: tc.function.arguments.clone(),
                     reasoning: None,
@@ -921,7 +923,7 @@ fn extract_response(
                 if reasoning_id.is_none() {
                     reasoning_id = r.id.clone();
                 }
-                if let Some(details) = rig_reasoning_to_iron(r) {
+                if let Some(details) = rig_reasoning_to_iron(&r) {
                     if let Some(display_text) = details.display_text() {
                         reasoning_parts.push(display_text);
                     }
@@ -966,7 +968,7 @@ struct StreamedReasoningAccumulator {
 }
 
 impl StreamedReasoningAccumulator {
-    fn push_reasoning(&mut self, reasoning: &rig::message::Reasoning) {
+    fn push_reasoning(&mut self, reasoning: &rig_core::message::Reasoning) {
         if self.id.is_none() {
             self.id = reasoning.id.clone();
         }
@@ -1057,34 +1059,6 @@ fn supports_prompt_cache(name: &str) -> bool {
     model.starts_with("claude")
         && !model.starts_with("claude-2")
         && !model.starts_with("claude-instant")
-}
-
-/// Serialize the raw provider response to JSON **once** per completion.
-///
-/// rig-core's unified types drop fields we need (`cache_creation_input_tokens`,
-/// the provider's own finish reason), so both are read back out of the raw
-/// body. Serializing the whole response — generated text, tool payloads and
-/// all — is response-sized work, so every call site does it once and lends the
-/// resulting `Value` to each extractor rather than each extractor serializing
-/// for itself.
-///
-/// silent-ok: serializing a body rig already deserialized from the provider
-/// cannot fail in practice. If it ever does, the extractors fall back to their
-/// documented defaults rather than failing an otherwise-good response — but the
-/// branch is logged, because it silently re-enables the guess this machinery
-/// removes: a truncated response would then report `Stop`.
-fn serialize_raw_response<T: Serialize>(raw: &T) -> Option<serde_json::Value> {
-    match serde_json::to_value(raw) {
-        Ok(value) => Some(value),
-        Err(error) => {
-            tracing::debug!(
-                %error,
-                "raw provider response would not serialize; falling back to \
-                 response-shape inference and zero cache-creation tokens"
-            );
-            None
-        }
-    }
 }
 
 /// Extract `cache_creation_input_tokens` from the serialized provider response.
@@ -1229,10 +1203,7 @@ fn build_rig_request(
         history.push(RigMessage::user("Hello"));
     }
 
-    let chat_history = OneOrMany::many(history).map_err(|e| LlmError::RequestFailed {
-        provider: "rig".to_string(),
-        reason: format!("Failed to build chat history: {}", e),
-    })?;
+    let chat_history = history;
 
     let additional_params = match cache_retention.cache_control_json() {
         None => None,
@@ -1264,6 +1235,7 @@ fn build_rig_request(
         additional_params,
         model: None,
         output_schema: None,
+        record_telemetry_content: false,
     })
 }
 
@@ -1344,7 +1316,6 @@ fn set_output_schema(
 impl<M> LlmProvider for RigAdapter<M>
 where
     M: CompletionModel + Send + Sync + 'static,
-    M::Response: Send + Sync + Serialize + DeserializeOwned,
 {
     fn provider_id(&self) -> String {
         self.provider_id.clone()
@@ -1430,7 +1401,7 @@ where
             .await
             .map_err(|e| map_rig_error_for(&self.provider_id, &self.model_name, e))?;
 
-        let raw_response = serialize_raw_response(&response.raw_response);
+        let raw_response = (!response.raw.is_null()).then(|| response.raw.clone());
         let provider_finish = extract_finish_reason(raw_response.as_ref());
         let (text, _tool_calls, finish, reasoning, _reasoning_details) =
             extract_response(&response.choice, &response.usage, provider_finish);
@@ -1586,7 +1557,7 @@ where
             .await
             .map_err(|e| map_rig_error_for(&self.provider_id, &self.model_name, e))?;
 
-        let raw_response = serialize_raw_response(&response.raw_response);
+        let raw_response = (!response.raw.is_null()).then(|| response.raw.clone());
         let provider_finish = extract_finish_reason(raw_response.as_ref());
         let (text, mut tool_calls, finish, reasoning, reasoning_details) =
             extract_response(&response.choice, &response.usage, provider_finish);
@@ -1880,14 +1851,36 @@ mod tests {
     }
 
     use super::*;
-    use rig::completion::CompletionError;
-    use rig::streaming::{RawStreamingChoice, RawStreamingToolCall, StreamingCompletionResponse};
+    use rig_core::completion::CompletionError;
+    use rig_core::streaming::{
+        RawStreamingChoice, RawStreamingToolCall, StreamFinal, StreamPartId,
+        StreamingCompletionResponse, WireId,
+    };
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
     use tokio::sync::{mpsc, oneshot};
 
     const LOOPBACK_CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
+
+    fn serialize_raw_response<T: serde::Serialize>(raw: &T) -> Option<serde_json::Value> {
+        serde_json::to_value(raw).ok()
+    }
+
+    fn stub_stream_final(input_tokens: u64, output_tokens: u64) -> StreamFinal {
+        StreamFinal::new(
+            "test",
+            RigUsage {
+                input_tokens,
+                output_tokens,
+                total_tokens: input_tokens + output_tokens,
+                cached_input_tokens: 0,
+                cache_creation_input_tokens: 0,
+                tool_use_prompt_tokens: 0,
+                reasoning_tokens: 0,
+            },
+        )
+    }
 
     fn with_native_streaming<M: CompletionModel>(mut adapter: RigAdapter<M>) -> RigAdapter<M> {
         adapter.native_streaming = true;
@@ -2018,8 +2011,8 @@ mod tests {
 
     #[tokio::test]
     async fn tool_completion_request_serializes_the_model_once() {
-        use rig::client::CompletionClient;
-        use rig::providers::openai;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::openai;
 
         let (base_url, captured_body) = capture_one_http_request().await;
         let client = openai::Client::builder()
@@ -2043,8 +2036,8 @@ mod tests {
 
     #[tokio::test]
     async fn completion_request_serializes_native_output_schema() {
-        use rig::client::CompletionClient;
-        use rig::providers::openai;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::openai;
 
         let (base_url, captured_body) = capture_one_http_request().await;
         let client = openai::Client::builder()
@@ -2089,8 +2082,8 @@ mod tests {
 
     #[tokio::test]
     async fn completion_request_serializes_native_json_object_mode() {
-        use rig::client::CompletionClient;
-        use rig::providers::openai;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::openai;
 
         let (base_url, captured_body) = capture_one_http_request().await;
         let client = openai::Client::builder()
@@ -2126,8 +2119,8 @@ mod tests {
     /// carries a top-level `prompt_cache_key` with that exact value.
     #[tokio::test]
     async fn completion_request_serializes_prompt_cache_key_when_metadata_present() {
-        use rig::client::CompletionClient;
-        use rig::providers::openai;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::openai;
 
         let (base_url, captured_body) = capture_one_http_request().await;
         let client = openai::Client::builder()
@@ -2159,8 +2152,8 @@ mod tests {
     /// Absent metadata must not synthesize the field.
     #[tokio::test]
     async fn completion_request_omits_prompt_cache_key_when_metadata_absent() {
-        use rig::client::CompletionClient;
-        use rig::providers::openai;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::openai;
 
         let (base_url, captured_body) = capture_one_http_request().await;
         let client = openai::Client::builder()
@@ -2193,8 +2186,8 @@ mod tests {
     /// adapter is otherwise OpenAI-compatible-Chat-Completions-shaped.
     #[tokio::test]
     async fn completion_request_omits_prompt_cache_key_when_in_unsupported_params() {
-        use rig::client::CompletionClient;
-        use rig::providers::openai;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::openai;
 
         let (base_url, captured_body) = capture_one_http_request().await;
         let client = openai::Client::builder()
@@ -2235,8 +2228,8 @@ mod tests {
     /// unchanged.
     #[tokio::test]
     async fn anthropic_request_does_not_gain_prompt_cache_key() {
-        use rig::client::CompletionClient;
-        use rig::providers::anthropic;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::anthropic;
 
         let (base_url, captured_body) = capture_one_http_request().await;
         let client = anthropic::Client::builder()
@@ -2271,36 +2264,30 @@ mod tests {
     struct CacheableCompletionModel;
 
     impl CompletionModel for CacheableCompletionModel {
-        type Response = serde_json::Value;
-        type StreamingResponse = ();
-        type Client = ();
-
-        fn make(_client: &Self::Client, _model: impl Into<String>) -> Self {
-            Self
-        }
-
         async fn completion(
             &self,
             _request: RigRequest,
-        ) -> Result<rig::completion::CompletionResponse<Self::Response>, CompletionError> {
-            Ok(rig::completion::CompletionResponse {
-                choice: OneOrMany::one(AssistantContent::text("cached response")),
-                usage: RigUsage {
+        ) -> Result<rig_core::completion::CompletionResponse, CompletionError> {
+            Ok(rig_core::completion::CompletionResponse::new(
+                vec![AssistantContent::text("cached response")],
+                RigUsage {
                     input_tokens: 1,
                     output_tokens: 1,
                     total_tokens: 2,
                     cached_input_tokens: 0,
                     cache_creation_input_tokens: 0,
+                    tool_use_prompt_tokens: 0,
+                    reasoning_tokens: 0,
                 },
-                raw_response: serde_json::json!({}),
-                message_id: None,
-            })
+                "test",
+            )
+            .with_raw(serde_json::json!({})))
         }
 
         async fn stream(
             &self,
             _request: RigRequest,
-        ) -> Result<StreamingCompletionResponse<Self::StreamingResponse>, CompletionError> {
+        ) -> Result<StreamingCompletionResponse, CompletionError> {
             Err(CompletionError::ProviderError(
                 "stream unsupported".to_string(),
             ))
@@ -2345,8 +2332,8 @@ mod tests {
 
     #[tokio::test]
     async fn deepseek_tool_completion_request_serializes_the_model_once() {
-        use rig::client::CompletionClient;
-        use rig::providers::deepseek;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::deepseek;
 
         let (base_url, captured_body) = capture_one_http_request().await;
         let client = deepseek::Client::builder()
@@ -2649,18 +2636,10 @@ mod tests {
     struct FailingCompletionModel;
 
     impl CompletionModel for FailingCompletionModel {
-        type Response = serde_json::Value;
-        type StreamingResponse = ();
-        type Client = ();
-
-        fn make(_client: &Self::Client, _model: impl Into<String>) -> Self {
-            Self
-        }
-
         async fn completion(
             &self,
             _request: RigRequest,
-        ) -> Result<rig::completion::CompletionResponse<Self::Response>, CompletionError> {
+        ) -> Result<rig_core::completion::CompletionResponse, CompletionError> {
             Err(CompletionError::ProviderError(
                 "HTTP 400 Bad Request: The input (314325 tokens) is longer than the model's context length (262144 tokens).".to_string(),
             ))
@@ -2669,7 +2648,7 @@ mod tests {
         async fn stream(
             &self,
             _request: RigRequest,
-        ) -> Result<StreamingCompletionResponse<Self::StreamingResponse>, CompletionError> {
+        ) -> Result<StreamingCompletionResponse, CompletionError> {
             Err(CompletionError::ProviderError(
                 "stream unsupported".to_string(),
             ))
@@ -2681,35 +2660,27 @@ mod tests {
     /// driven against a real provider payload.
     #[derive(Clone)]
     struct ReplayingCompletionModel {
-        choice: OneOrMany<AssistantContent>,
+        choice: Vec<AssistantContent>,
         raw_response: serde_json::Value,
     }
 
     impl CompletionModel for ReplayingCompletionModel {
-        type Response = serde_json::Value;
-        type StreamingResponse = StubStreamingResponse;
-        type Client = ();
-
-        fn make(_client: &Self::Client, _model: impl Into<String>) -> Self {
-            unimplemented!("constructed directly in tests")
-        }
-
         async fn completion(
             &self,
             _request: RigRequest,
-        ) -> Result<rig::completion::CompletionResponse<Self::Response>, CompletionError> {
-            Ok(rig::completion::CompletionResponse {
-                choice: self.choice.clone(),
-                usage: RigUsage::new(),
-                raw_response: self.raw_response.clone(),
-                message_id: None,
-            })
+        ) -> Result<rig_core::completion::CompletionResponse, CompletionError> {
+            Ok(rig_core::completion::CompletionResponse::new(
+                self.choice.clone(),
+                RigUsage::new(),
+                "test",
+            )
+            .with_raw(self.raw_response.clone()))
         }
 
         async fn stream(
             &self,
             _request: RigRequest,
-        ) -> Result<StreamingCompletionResponse<Self::StreamingResponse>, CompletionError> {
+        ) -> Result<StreamingCompletionResponse, CompletionError> {
             Err(CompletionError::ProviderError(
                 "streaming path must not be used".to_string(),
             ))
@@ -2724,11 +2695,11 @@ mod tests {
     async fn complete_with_tools_reports_provider_truncation_not_tool_use() {
         let adapter = RigAdapter::new(
             ReplayingCompletionModel {
-                choice: OneOrMany::one(AssistantContent::tool_call(
+                choice: vec![AssistantContent::tool_call(
                     "call_1",
                     "search",
                     serde_json::json!({"q": "tru"}),
-                )),
+                )],
                 raw_response: serde_json::json!({
                     "choices": [{
                         "index": 0,
@@ -2765,7 +2736,7 @@ mod tests {
     async fn complete_reports_provider_content_filter() {
         let adapter = RigAdapter::new(
             ReplayingCompletionModel {
-                choice: OneOrMany::one(AssistantContent::text("I can't help with that.")),
+                choice: vec![AssistantContent::text("I can't help with that.")],
                 raw_response: serde_json::json!({
                     "choices": [{
                         "index": 0,
@@ -2789,24 +2760,6 @@ mod tests {
         );
     }
 
-    #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-    struct StubStreamingResponse {
-        input_tokens: u64,
-        output_tokens: u64,
-    }
-
-    impl GetTokenUsage for StubStreamingResponse {
-        fn token_usage(&self) -> Option<RigUsage> {
-            Some(RigUsage {
-                input_tokens: self.input_tokens,
-                output_tokens: self.output_tokens,
-                total_tokens: self.input_tokens + self.output_tokens,
-                cached_input_tokens: 0,
-                cache_creation_input_tokens: 0,
-            })
-        }
-    }
-
     #[derive(Clone)]
     struct DispatchCountingCompletionModel {
         completions: Arc<AtomicUsize>,
@@ -2814,31 +2767,23 @@ mod tests {
     }
 
     impl CompletionModel for DispatchCountingCompletionModel {
-        type Response = serde_json::Value;
-        type StreamingResponse = StubStreamingResponse;
-        type Client = ();
-
-        fn make(_client: &Self::Client, _model: impl Into<String>) -> Self {
-            unimplemented!("constructed directly in tests")
-        }
-
         async fn completion(
             &self,
             _request: RigRequest,
-        ) -> Result<rig::completion::CompletionResponse<Self::Response>, CompletionError> {
+        ) -> Result<rig_core::completion::CompletionResponse, CompletionError> {
             self.completions.fetch_add(1, Ordering::Relaxed);
-            Ok(rig::completion::CompletionResponse {
-                choice: OneOrMany::one(AssistantContent::text("dispatched")),
-                usage: RigUsage::new(),
-                raw_response: serde_json::json!({}),
-                message_id: None,
-            })
+            Ok(rig_core::completion::CompletionResponse::new(
+                vec![AssistantContent::text("dispatched")],
+                RigUsage::new(),
+                "test",
+            )
+            .with_raw(serde_json::json!({})))
         }
 
         async fn stream(
             &self,
             _request: RigRequest,
-        ) -> Result<StreamingCompletionResponse<Self::StreamingResponse>, CompletionError> {
+        ) -> Result<StreamingCompletionResponse, CompletionError> {
             self.streams.fetch_add(1, Ordering::Relaxed);
             Err(CompletionError::ProviderError(
                 "structured-output test must reject before dispatch".to_string(),
@@ -2852,37 +2797,29 @@ mod tests {
     }
 
     impl CompletionModel for MaxTokensCompletionModel {
-        type Response = serde_json::Value;
-        type StreamingResponse = StubStreamingResponse;
-        type Client = ();
-
-        fn make(_client: &Self::Client, _model: impl Into<String>) -> Self {
-            unimplemented!("constructed directly in tests")
-        }
-
         async fn completion(
             &self,
             request: RigRequest,
-        ) -> Result<rig::completion::CompletionResponse<Self::Response>, CompletionError> {
+        ) -> Result<rig_core::completion::CompletionResponse, CompletionError> {
             assert_eq!(request.max_tokens, self.expected_max_tokens);
-            Ok(rig::completion::CompletionResponse {
-                choice: OneOrMany::one(AssistantContent::text("ok")),
-                usage: RigUsage::new(),
-                raw_response: serde_json::json!({
-                    "choices": [{
-                        "index": 0,
-                        "message": {"role": "assistant", "content": "ok"},
-                        "finish_reason": "stop",
-                    }],
-                }),
-                message_id: None,
-            })
+            Ok(rig_core::completion::CompletionResponse::new(
+                vec![AssistantContent::text("ok")],
+                RigUsage::new(),
+                "test",
+            )
+            .with_raw(serde_json::json!({
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "ok"},
+                    "finish_reason": "stop",
+                }],
+            })))
         }
 
         async fn stream(
             &self,
             _request: RigRequest,
-        ) -> Result<StreamingCompletionResponse<Self::StreamingResponse>, CompletionError> {
+        ) -> Result<StreamingCompletionResponse, CompletionError> {
             Err(CompletionError::ProviderError(
                 "streaming path must not be used".to_string(),
             ))
@@ -2934,20 +2871,10 @@ mod tests {
     }
 
     impl CompletionModel for StreamingOnlyCompletionModel {
-        type Response = serde_json::Value;
-        type StreamingResponse = StubStreamingResponse;
-        type Client = ();
-
-        fn make(_client: &Self::Client, _model: impl Into<String>) -> Self {
-            Self {
-                expected_max_tokens: None,
-            }
-        }
-
         async fn completion(
             &self,
             _request: RigRequest,
-        ) -> Result<rig::completion::CompletionResponse<Self::Response>, CompletionError> {
+        ) -> Result<rig_core::completion::CompletionResponse, CompletionError> {
             Err(CompletionError::ProviderError(
                 "non-streaming path must not be used".to_string(),
             ))
@@ -2956,12 +2883,13 @@ mod tests {
         async fn stream(
             &self,
             request: RigRequest,
-        ) -> Result<StreamingCompletionResponse<Self::StreamingResponse>, CompletionError> {
+        ) -> Result<StreamingCompletionResponse, CompletionError> {
             assert_eq!(request.max_tokens, self.expected_max_tokens);
             let stream = futures::stream::iter(vec![
                 Ok(RawStreamingChoice::Message("Hel".to_string())),
                 Ok(RawStreamingChoice::ReasoningDelta {
-                    id: Some("rsn-stream".to_string()),
+                    id: StreamPartId::wire("rsn-stream"),
+                    provider_id: WireId::new("rsn-stream"),
                     reasoning: "thinking".to_string(),
                 }),
                 Ok(RawStreamingChoice::Message("lo".to_string())),
@@ -2970,12 +2898,12 @@ mod tests {
                     "search".to_string(),
                     serde_json::json!({"query": "ironclaw"}),
                 ))),
-                Ok(RawStreamingChoice::FinalResponse(StubStreamingResponse {
-                    input_tokens: 3,
-                    output_tokens: 4,
-                })),
+                Ok(RawStreamingChoice::FinalResponse(stub_stream_final(3, 4))),
             ]);
-            Ok(StreamingCompletionResponse::stream(Box::pin(stream)))
+            Ok(StreamingCompletionResponse::stream(
+                "test",
+                Box::pin(stream),
+            ))
         }
     }
 
@@ -3079,7 +3007,7 @@ mod tests {
     async fn streaming_methods_use_buffered_fallback_until_explicitly_enabled() {
         let adapter = RigAdapter::new(
             ReplayingCompletionModel {
-                choice: OneOrMany::one(AssistantContent::text("buffered")),
+                choice: vec![AssistantContent::text("buffered")],
                 raw_response: serde_json::json!({
                     "choices": [{
                         "index": 0,
@@ -3975,10 +3903,15 @@ mod tests {
         assert_eq!(history.len(), 1);
         // Tool results become User messages in rig-core
         match &history[0] {
-            RigMessage::User { content } => match content.first() {
+            RigMessage::User { content } => match content.first().expect("tool result content") {
                 UserContent::ToolResult(r) => {
-                    assert_eq!(r.id, "abcDE1234");
-                    assert_eq!(r.call_id.as_deref(), Some("abcDE1234"));
+                    assert_eq!(r.call.as_str(), "abcDE1234");
+                    assert_eq!(
+                        r.provider
+                            .as_ref()
+                            .map(|provider| provider.call_id.as_str()),
+                        Some("abcDE1234")
+                    );
                 }
                 other => panic!("Expected tool result content, got: {:?}", other),
             },
@@ -4007,7 +3940,13 @@ mod tests {
                 assert!(content.iter().count() >= 2);
                 for item in content.iter() {
                     if let AssistantContent::ToolCall(tc) = item {
-                        assert_eq!(tc.call_id.as_deref(), Some("Xt7mK9pQ2"));
+                        assert_eq!(tc.id.as_str(), "Xt7mK9pQ2");
+                        assert_eq!(
+                            tc.provider
+                                .as_ref()
+                                .map(|provider| provider.call_id.as_str()),
+                            Some("Xt7mK9pQ2")
+                        );
                     }
                 }
             }
@@ -4030,17 +3969,22 @@ mod tests {
         }];
         let (_preamble, history) = convert_messages(&messages);
         match &history[0] {
-            RigMessage::User { content } => match content.first() {
+            RigMessage::User { content } => match content.first().expect("tool result content") {
                 UserContent::ToolResult(r) => {
                     // Missing ID → normalized_tool_call_id generates a 9-char alphanumeric ID.
                     assert_eq!(
-                        r.id.len(),
+                        r.call.as_str().len(),
                         9,
                         "fallback ID should be 9 chars, got: {}",
-                        r.id
+                        r.call.as_str()
                     );
-                    assert!(r.id.chars().all(|c| c.is_ascii_alphanumeric()));
-                    assert_eq!(r.call_id.as_deref(), Some(r.id.as_str()));
+                    assert!(r.call.chars().all(|c| c.is_ascii_alphanumeric()));
+                    assert_eq!(
+                        r.provider
+                            .as_ref()
+                            .map(|provider| provider.call_id.as_str()),
+                        Some(r.call.as_str())
+                    );
                 }
                 other => panic!("Expected tool result content, got: {:?}", other),
             },
@@ -4170,7 +4114,7 @@ mod tests {
 
     #[test]
     fn test_extract_response_text_only() {
-        let content = OneOrMany::one(AssistantContent::text("Hello world"));
+        let content = vec![AssistantContent::text("Hello world")];
         let usage = RigUsage::new();
         let (text, calls, finish, _reasoning, _reasoning_details) =
             extract_response(&content, &usage, None);
@@ -4182,7 +4126,7 @@ mod tests {
     #[test]
     fn test_extract_response_tool_call() {
         let tc = AssistantContent::tool_call("call_1", "search", serde_json::json!({"q": "test"}));
-        let content = OneOrMany::one(tc);
+        let content = vec![tc];
         let usage = RigUsage::new();
         let (text, calls, finish, _reasoning, _reasoning_details) =
             extract_response(&content, &usage, None);
@@ -4214,13 +4158,18 @@ mod tests {
                 let tc = tool_call.expect("should have a tool call");
                 // Empty ID → normalized_tool_call_id generates a 9-char alphanumeric ID.
                 assert_eq!(
-                    tc.id.len(),
+                    tc.id.as_str().len(),
                     9,
                     "generated id should be 9 chars, got: {}",
                     tc.id
                 );
                 assert!(tc.id.chars().all(|c| c.is_ascii_alphanumeric()));
-                assert_eq!(tc.call_id.as_deref(), Some(tc.id.as_str()));
+                assert_eq!(
+                    tc.provider
+                        .as_ref()
+                        .map(|provider| provider.call_id.as_str()),
+                    Some(tc.id.as_str())
+                );
             }
             other => panic!("Expected Assistant message, got: {:?}", other),
         }
@@ -4294,18 +4243,15 @@ mod tests {
                     AssistantContent::ToolCall(tc) => Some(tc),
                     _ => None,
                 });
-                tc.expect("should have tool call").id.clone()
+                tc.expect("should have tool call").id.to_string()
             }
             other => panic!("Expected Assistant message, got: {:?}", other),
         };
 
         // Extract the generated call_id from the tool result
         let tool_result_call_id = match &history[1] {
-            RigMessage::User { content } => match content.first() {
-                UserContent::ToolResult(r) => r
-                    .call_id
-                    .clone()
-                    .expect("tool result call_id must be present"),
+            RigMessage::User { content } => match content.first().expect("tool result content") {
+                UserContent::ToolResult(r) => r.call.to_string(),
                 other => panic!("Expected ToolResult, got: {:?}", other),
             },
             other => panic!("Expected User message, got: {:?}", other),
@@ -4549,14 +4495,15 @@ mod tests {
     }
 
     /// Wire-level pin for the Anthropic explicit-breakpoint layout under
-    /// `Short` retention (issue #6984): system prompt, last tool, and last
-    /// message block each carry an ephemeral marker, and the request-level
-    /// automatic-caching marker is retained (it no-ops on the already-marked
-    /// last block per Anthropic's compatibility rule).
+    /// `Short` retention (issue #6984): system prompt and last tool carry
+    /// ephemeral markers, and the request-level automatic-caching marker owns
+    /// the moving conversation-tail breakpoint. rig-core 0.42 clears
+    /// per-block message markers when the top-level marker is present, so
+    /// message blocks stay unmarked.
     #[tokio::test]
     async fn anthropic_short_retention_places_explicit_cache_breakpoints() {
-        use rig::client::CompletionClient;
-        use rig::providers::anthropic;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::anthropic;
 
         let (base_url, captured_body) = capture_one_http_request().await;
         let client = anthropic::Client::builder()
@@ -4602,7 +4549,6 @@ mod tests {
         let body: serde_json::Value =
             serde_json::from_str(&captured_request_body(captured_body).await)
                 .expect("captured body is JSON");
-
         assert_eq!(body["cache_control"]["type"], "ephemeral");
         assert!(body["cache_control"].get("ttl").is_none());
 
@@ -4626,13 +4572,16 @@ mod tests {
         );
 
         let messages = body["messages"].as_array().expect("messages");
-        let last_content = messages.last().expect("last message")["content"]
-            .as_array()
-            .expect("last message content blocks");
-        assert_eq!(
-            last_content.last().expect("content block")["cache_control"]["type"],
-            "ephemeral"
-        );
+        for message in messages {
+            if let Some(blocks) = message["content"].as_array() {
+                for block in blocks {
+                    assert!(
+                        block.get("cache_control").is_none(),
+                        "the top-level automatic marker owns the tail; message blocks must stay unmarked: {body}"
+                    );
+                }
+            }
+        }
     }
 
     /// Wire-level pin for `Long` retention: rig's typed markers cannot carry
@@ -4642,8 +4591,8 @@ mod tests {
     /// last block), so system/message blocks must stay unmarked.
     #[tokio::test]
     async fn anthropic_long_retention_uses_1h_markers_without_block_conflicts() {
-        use rig::client::CompletionClient;
-        use rig::providers::anthropic;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::anthropic;
 
         let (base_url, captured_body) = capture_one_http_request().await;
         let client = anthropic::Client::builder()
@@ -4703,8 +4652,8 @@ mod tests {
     /// Wire-level pin: retention `None` emits no cache_control anywhere.
     #[tokio::test]
     async fn anthropic_no_retention_emits_no_cache_control() {
-        use rig::client::CompletionClient;
-        use rig::providers::anthropic;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::anthropic;
 
         let (base_url, captured_body) = capture_one_http_request().await;
         let client = anthropic::Client::builder()
@@ -4747,8 +4696,8 @@ mod tests {
     /// silently downgraded to `None`.
     #[tokio::test]
     async fn anthropic_new_model_family_keeps_short_retention_cache_control() {
-        use rig::client::CompletionClient;
-        use rig::providers::anthropic;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::anthropic;
 
         let (base_url, captured_body) = capture_one_http_request().await;
         let client = anthropic::Client::builder()
@@ -4879,8 +4828,8 @@ mod tests {
 
     #[test]
     fn test_with_unsupported_params_populates_set() {
-        use rig::client::CompletionClient;
-        use rig::providers::openai;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::openai;
 
         let client: openai::Client = openai::Client::builder()
             .api_key("test-key")
@@ -4898,8 +4847,8 @@ mod tests {
 
     #[test]
     fn test_strip_unsupported_completion_params() {
-        use rig::client::CompletionClient;
-        use rig::providers::openai;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::openai;
 
         let client: openai::Client = openai::Client::builder()
             .api_key("test-key")
@@ -4930,8 +4879,8 @@ mod tests {
 
     #[test]
     fn test_strip_unsupported_tool_params() {
-        use rig::client::CompletionClient;
-        use rig::providers::openai;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::openai;
 
         let client: openai::Client = openai::Client::builder()
             .api_key("test-key")
@@ -4955,8 +4904,8 @@ mod tests {
 
     #[test]
     fn test_unsupported_params_empty_by_default() {
-        use rig::client::CompletionClient;
-        use rig::providers::openai;
+        use rig_core::client::CompletionClient;
+        use rig_core::providers::openai;
 
         let client: openai::Client = openai::Client::builder()
             .api_key("test-key")
@@ -5176,7 +5125,7 @@ mod tests {
     fn make_rig_request(additional_params: Option<serde_json::Value>) -> RigRequest {
         RigRequest {
             preamble: None,
-            chat_history: OneOrMany::one(RigMessage::user("test")),
+            chat_history: vec![RigMessage::user("test")],
             documents: Vec::new(),
             tools: Vec::new(),
             temperature: None,
@@ -5185,6 +5134,7 @@ mod tests {
             additional_params,
             model: None,
             output_schema: None,
+            record_telemetry_content: false,
         }
     }
 
@@ -5411,13 +5361,13 @@ mod tests {
     #[test]
     fn reasoning_and_signature_round_trip_through_chat_message() {
         // --- Turn 1: provider returned reasoning + signed tool call ---
-        let rig_response = OneOrMany::many(vec![
-            AssistantContent::Reasoning(rig::message::Reasoning::new(
+        let rig_response = vec![
+            AssistantContent::Reasoning(rig_core::message::Reasoning::new(
                 "Let me check the weather first.",
             )),
             AssistantContent::ToolCall(
-                rig::message::ToolCall::new(
-                    "call_abc123".to_string(),
+                rig_core::message::ToolCall::new(
+                    ToolCallId::new_or_mint("call_abc123"),
                     ToolFunction::new(
                         "get_weather".to_string(),
                         serde_json::json!({"city": "London"}),
@@ -5425,8 +5375,7 @@ mod tests {
                 )
                 .with_signature(Some("thought-sig-deadbeef".to_string())),
             ),
-        ])
-        .unwrap();
+        ];
         let usage = RigUsage::new();
         let (text, tool_calls, finish, reasoning, reasoning_details) =
             extract_response(&rig_response, &usage, None);
@@ -5482,7 +5431,7 @@ mod tests {
                         .content
                         .iter()
                         .map(|content| match content {
-                            rig::message::ReasoningContent::Text { text, .. } => text.as_str(),
+                            rig_core::message::ReasoningContent::Text { text, .. } => text.as_str(),
                             _ => "",
                         })
                         .collect::<Vec<_>>();
@@ -5517,23 +5466,22 @@ mod tests {
 
     #[test]
     fn typed_reasoning_round_trips_through_chat_message() {
-        let mut typed_reasoning = rig::message::Reasoning::new("");
+        let mut typed_reasoning = rig_core::message::Reasoning::new("");
         typed_reasoning.id = Some("rsn_123".to_string());
         typed_reasoning.content = vec![
-            rig::message::ReasoningContent::Encrypted("encrypted-payload".to_string()),
-            rig::message::ReasoningContent::Redacted {
+            rig_core::message::ReasoningContent::Encrypted("encrypted-payload".to_string()),
+            rig_core::message::ReasoningContent::Redacted {
                 data: "redacted-payload".to_string(),
             },
-            rig::message::ReasoningContent::Summary("safe summary".to_string()),
+            rig_core::message::ReasoningContent::Summary("safe summary".to_string()),
         ];
-        let rig_response = OneOrMany::many(vec![
+        let rig_response = vec![
             AssistantContent::Reasoning(typed_reasoning.clone()),
-            AssistantContent::ToolCall(rig::message::ToolCall::new(
-                "call_abc123".to_string(),
+            AssistantContent::ToolCall(rig_core::message::ToolCall::new(
+                ToolCallId::new_or_mint("call_abc123"),
                 ToolFunction::new("lookup".to_string(), serde_json::json!({})),
             )),
-        ])
-        .unwrap();
+        ];
 
         let usage = RigUsage::new();
         let (text, tool_calls, _finish, reasoning, reasoning_details) =
@@ -5609,7 +5557,7 @@ mod tests {
         assert_eq!(replayed.id.as_deref(), Some("rsn_sig"));
         assert_eq!(replayed.content.len(), 1);
         match &replayed.content[0] {
-            rig::message::ReasoningContent::Text { text, signature } => {
+            rig_core::message::ReasoningContent::Text { text, signature } => {
                 assert!(text.is_empty(), "text must remain empty");
                 assert_eq!(
                     signature.as_deref(),

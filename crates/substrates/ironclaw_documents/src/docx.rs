@@ -136,7 +136,7 @@ fn parse_paragraphs(xml: &str) -> Result<Vec<Paragraph>, DocumentError> {
         match &event {
             Event::Eof => break,
             Event::Start(tag) => match local_name(tag.name().as_ref()) {
-                b"p" => {
+                "p" => {
                     if let Some(parent) = open.last_mut() {
                         flush_pending(&mut pending, parent);
                     }
@@ -147,24 +147,24 @@ fn parse_paragraphs(xml: &str) -> Result<Vec<Paragraph>, DocumentError> {
                         revisions: Vec::new(),
                     });
                 }
-                b"ins" => state.in_insert = Some(author_of(tag)),
-                b"del" => state.in_delete = Some(author_of(tag)),
+                "ins" => state.in_insert = Some(author_of(tag)),
+                "del" => state.in_delete = Some(author_of(tag)),
                 _ => {}
             },
             Event::End(tag) => match local_name(tag.name().as_ref()) {
-                b"p" => {
+                "p" => {
                     if let Some(mut paragraph) = open.pop() {
                         flush_pending(&mut pending, &mut paragraph);
                         paragraphs.push(paragraph);
                     }
                 }
-                b"ins" => {
+                "ins" => {
                     if let Some(paragraph) = open.last_mut() {
                         flush_pending(&mut pending, paragraph);
                     }
                     state.in_insert = None;
                 }
-                b"del" => {
+                "del" => {
                     if let Some(paragraph) = open.last_mut() {
                         flush_pending(&mut pending, paragraph);
                     }
@@ -173,13 +173,7 @@ fn parse_paragraphs(xml: &str) -> Result<Vec<Paragraph>, DocumentError> {
                 _ => {}
             },
             Event::Text(text) if !open.is_empty() => {
-                let decoded = text
-                    .decode()
-                    .map_err(|error| DocumentError::MalformedPart {
-                        part: DOCUMENT_PART.to_string(),
-                        detail: error.to_string(),
-                    })?;
-                absorb_text(&decoded, &state, &mut pending, open.last_mut());
+                absorb_text(text.as_ref(), &state, &mut pending, open.last_mut());
             }
             _ => {}
         }
@@ -254,8 +248,7 @@ fn flush_pending(
 
 fn author_of(tag: &BytesStart<'_>) -> Option<String> {
     tag.attributes().flatten().find_map(|attribute| {
-        (local_name(attribute.key.as_ref()) == b"author")
-            .then(|| String::from_utf8_lossy(&attribute.value).into_owned())
+        (local_name(attribute.key.as_ref()) == "author").then(|| attribute.value.into_owned())
     })
 }
 
@@ -306,7 +299,7 @@ fn resolve_revisions(
 
         match event {
             Event::Start(tag) => match local_name(tag.name().as_ref()) {
-                b"p" => {
+                "p" => {
                     paragraph_index += 1;
                     target_stack.push(in_target);
                     if let Some(target) = only {
@@ -315,7 +308,7 @@ fn resolve_revisions(
                     }
                     Ok(EventAction::Keep)
                 }
-                b"ins" if in_target => {
+                "ins" if in_target => {
                     resolved_any = true;
                     match disposition {
                         // Accept an insertion: unwrap it. The marker's End must
@@ -336,7 +329,7 @@ fn resolve_revisions(
                         }
                     }
                 }
-                b"del" if in_target => {
+                "del" if in_target => {
                     resolved_any = true;
                     match disposition {
                         // Accept a deletion: the text goes away with it. The
@@ -355,9 +348,8 @@ fn resolve_revisions(
                         }
                     }
                 }
-                b"delText" if in_delete && disposition == RevisionDisposition::Reject => {
-                    let mut replacement =
-                        BytesStart::new(qualified_name(tag.name().as_ref(), b"t"));
+                "delText" if in_delete && disposition == RevisionDisposition::Reject => {
+                    let mut replacement = BytesStart::new(qualified_name(tag.name().as_ref(), "t"));
                     for attribute in tag.attributes().flatten() {
                         replacement.push_attribute(attribute);
                     }
@@ -368,21 +360,21 @@ fn resolve_revisions(
                 _ => Ok(EventAction::Keep),
             },
             Event::End(tag) => match local_name(tag.name().as_ref()) {
-                b"p" => {
+                "p" => {
                     in_target = target_stack.pop().unwrap_or(only.is_none());
                     Ok(EventAction::Keep)
                 }
-                b"ins" if in_insert => {
+                "ins" if in_insert => {
                     in_insert = false;
                     Ok(EventAction::Drop)
                 }
-                b"del" if in_delete => {
+                "del" if in_delete => {
                     in_delete = false;
                     Ok(EventAction::Drop)
                 }
-                b"delText" if in_delete && disposition == RevisionDisposition::Reject => {
+                "delText" if in_delete && disposition == RevisionDisposition::Reject => {
                     Ok(EventAction::Replace(vec![Event::End(BytesEnd::new(
-                        qualified_name(tag.name().as_ref(), b"t"),
+                        qualified_name(tag.name().as_ref(), "t"),
                     ))]))
                 }
                 _ => Ok(EventAction::Keep),
@@ -409,14 +401,10 @@ fn resolve_revisions(
     Ok(out)
 }
 
-fn qualified_name(raw: &[u8], local: &[u8]) -> String {
-    match raw.iter().position(|byte| *byte == b':') {
-        Some(index) => format!(
-            "{}:{}",
-            String::from_utf8_lossy(&raw[..index]),
-            String::from_utf8_lossy(local)
-        ),
-        None => String::from_utf8_lossy(local).into_owned(),
+fn qualified_name(raw: &str, local: &str) -> String {
+    match raw.find(':') {
+        Some(index) => format!("{}:{local}", &raw[..index]),
+        None => local.to_string(),
     }
 }
 
@@ -454,18 +442,18 @@ fn replace_paragraph_text(
             Event::Start(tag) => {
                 let qname = tag.name();
                 let name = local_name(qname.as_ref());
-                if name == b"p" {
+                if name == "p" {
                     paragraph_index += 1;
                     target_stack.push(in_target);
                     in_target = format!("p{paragraph_index}") == paragraph;
                     if in_target {
                         found = true;
                         wrote_replacement = false;
-                        target_prefix = String::from_utf8_lossy(qname.as_ref()).into_owned();
+                        target_prefix = qname.as_ref().to_string();
                     }
                     return Ok(EventAction::Keep);
                 }
-                if in_target && name == b"r" {
+                if in_target && name == "r" {
                     target_run_index += 1;
                     if nested_runs.contains(&target_run_index) {
                         preserving_nested_run = true;
@@ -489,7 +477,7 @@ fn replace_paragraph_text(
                         replacement,
                     )));
                 }
-                if preserving_nested_run && in_target && matches!(name, b"t" | b"delText") {
+                if preserving_nested_run && in_target && matches!(name, "t" | "delText") {
                     dropping = 1;
                     return Ok(EventAction::Drop);
                 }
@@ -498,10 +486,10 @@ fn replace_paragraph_text(
             Event::End(tag) => {
                 let qname = tag.name();
                 let name = local_name(qname.as_ref());
-                if name == b"r" && in_target && preserving_nested_run {
+                if name == "r" && in_target && preserving_nested_run {
                     preserving_nested_run = false;
                 }
-                if name == b"p" {
+                if name == "p" {
                     if in_target && !wrote_replacement {
                         wrote_replacement = true;
                         let mut events = replacement_run(&target_prefix, replacement);
@@ -516,7 +504,7 @@ fn replace_paragraph_text(
             Event::Empty(tag)
                 if preserving_nested_run
                     && in_target
-                    && matches!(local_name(tag.name().as_ref()), b"tab" | b"br" | b"cr") =>
+                    && matches!(local_name(tag.name().as_ref()), "tab" | "br" | "cr") =>
             {
                 Ok(EventAction::Drop)
             }
@@ -533,8 +521,8 @@ fn replace_paragraph_text(
 }
 
 fn replacement_run(prefix_source: &str, replacement: &str) -> Vec<Event<'static>> {
-    let run_name = qualified_name(prefix_source.as_bytes(), b"r");
-    let text_name = qualified_name(prefix_source.as_bytes(), b"t");
+    let run_name = qualified_name(prefix_source, "r");
+    let text_name = qualified_name(prefix_source, "t");
     let mut text_tag = BytesStart::new(text_name.clone());
     text_tag.push_attribute(("xml:space", "preserve"));
     vec![
@@ -567,7 +555,7 @@ fn direct_runs_with_nested_paragraphs(
         match event {
             Event::Eof => break,
             Event::Start(ref tag) => match local_name(tag.name().as_ref()) {
-                b"p" => {
+                "p" => {
                     paragraph_index += 1;
                     if let Some(run) = direct_run
                         && target_depth.is_some()
@@ -579,15 +567,15 @@ fn direct_runs_with_nested_paragraphs(
                         target_depth = Some(paragraph_depth);
                     }
                 }
-                b"r" if target_depth == Some(paragraph_depth) && direct_run.is_none() => {
+                "r" if target_depth == Some(paragraph_depth) && direct_run.is_none() => {
                     run_index += 1;
                     direct_run = Some(run_index);
                 }
                 _ => {}
             },
             Event::End(ref tag) => match local_name(tag.name().as_ref()) {
-                b"r" if target_depth == Some(paragraph_depth) => direct_run = None,
-                b"p" => {
+                "r" if target_depth == Some(paragraph_depth) => direct_run = None,
+                "p" => {
                     if target_depth == Some(paragraph_depth) {
                         target_depth = None;
                         direct_run = None;

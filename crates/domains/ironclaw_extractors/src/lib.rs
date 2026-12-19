@@ -105,6 +105,9 @@ enum ZipEntryError {
         name: String,
         source: std::io::Error,
     },
+
+    #[error("failed to read zip entry name: {source}")]
+    EntryNameReadFailed { source: zip::result::ZipError },
 }
 
 /// Extract text from document bytes based on MIME type and optional filename.
@@ -257,7 +260,10 @@ fn bounded_read_zip_entry_with_limits<R: Read + ?Sized>(
     max_total: u64,
 ) -> Result<String, ZipEntryError> {
     let entry_size = file.size();
-    let entry_name = file.name().to_string();
+    let entry_name = file
+        .name()
+        .map_err(|source| ZipEntryError::EntryNameReadFailed { source })?
+        .to_string();
 
     // Fast pre-check using declared header size (untrusted, but cheap reject)
     // against per-entry limit.
@@ -347,13 +353,21 @@ fn extract_pptx(data: &[u8]) -> Result<String, String> {
     let mut archive =
         zip::ZipArchive::new(cursor).map_err(|e| format!("invalid PPTX archive: {e}"))?;
 
+    let mut rejected: Option<String> = None;
     // Collect slide filenames (ppt/slides/slide1.xml, slide2.xml, ...)
     let mut slide_names: Vec<String> = Vec::new();
     for i in 0..archive.len() {
         if let Ok(file) = archive.by_index(i) {
-            let name = file.name().to_string();
+            let name = match file.name() {
+                Ok(name) => name,
+                Err(error) => {
+                    rejected
+                        .get_or_insert_with(|| format!("failed to read PPTX entry name: {error}"));
+                    continue;
+                }
+            };
             if name.starts_with("ppt/slides/slide") && name.ends_with(".xml") {
-                slide_names.push(name);
+                slide_names.push(name.into_owned());
             }
         }
     }
@@ -361,7 +375,6 @@ fn extract_pptx(data: &[u8]) -> Result<String, String> {
 
     let mut all_text = Vec::new();
     let mut total_decompressed: u64 = 0;
-    let mut rejected: Option<String> = None;
     for name in &slide_names {
         let Ok(mut file) = archive.by_name(name) else {
             rejected.get_or_insert_with(|| format!("could not open PPTX slide {name}"));
@@ -415,20 +428,27 @@ fn extract_xlsx(data: &[u8]) -> Result<String, String> {
         Vec::new()
     };
 
+    let mut rejected: Option<String> = None;
     // Read sheet data
     let mut sheet_names: Vec<String> = Vec::new();
     for i in 0..archive.len() {
         if let Ok(file) = archive.by_index(i) {
-            let name = file.name().to_string();
+            let name = match file.name() {
+                Ok(name) => name,
+                Err(error) => {
+                    rejected
+                        .get_or_insert_with(|| format!("failed to read XLSX entry name: {error}"));
+                    continue;
+                }
+            };
             if name.starts_with("xl/worksheets/sheet") && name.ends_with(".xml") {
-                sheet_names.push(name);
+                sheet_names.push(name.into_owned());
             }
         }
     }
     sheet_names.sort();
 
     let mut all_text = Vec::new();
-    let mut rejected: Option<String> = None;
     for name in &sheet_names {
         let Ok(mut file) = archive.by_name(name) else {
             rejected.get_or_insert_with(|| format!("could not open XLSX sheet {name}"));

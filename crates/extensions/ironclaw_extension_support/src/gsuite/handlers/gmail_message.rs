@@ -8,7 +8,6 @@ use ironclaw_common::normalize_mime_type;
 use ironclaw_host_api::dispatch::RuntimeDispatchErrorKind;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::rc::Rc;
 
 use super::GsuiteDispatchError;
 
@@ -284,23 +283,20 @@ fn decode_text_part(
             .skip_tags(vec!["script", "style", "noscript"])
             .add_handler(
                 vec!["img"],
-                |_handlers: &dyn htmd::element_handler::Handlers, _element: htmd::Element| {
+                |_handlers: &dyn htmd::element_handler::Handlers, _element: &htmd::Element| {
                     Some("[inline image omitted]".into())
                 },
             )
             .add_handler(
                 vec!["a"],
-                |handlers: &dyn htmd::element_handler::Handlers, element: htmd::Element| {
-                    let has_inline_data = element.attrs.iter().any(|attribute| {
-                        matches!(attribute.name.local.as_ref(), "href" | "title")
-                            && attribute
-                                .value
-                                .trim_start()
-                                .to_ascii_lowercase()
-                                .starts_with("data:")
+                |handlers: &dyn htmd::element_handler::Handlers, element: &htmd::Element| {
+                    let has_inline_data = ["href", "title"].iter().any(|name| {
+                        element.node.attr(name).is_some_and(|value| {
+                            value.trim_start().to_ascii_lowercase().starts_with("data:")
+                        })
                     });
                     if has_inline_data {
-                        Some(handlers.walk_children(element.node))
+                        Some(handlers.walk_children(element.node, element.context))
                     } else {
                         handlers.fallback(element)
                     }
@@ -310,8 +306,10 @@ fn decode_text_part(
         let tree = converter
             .html_to_tree(&text)
             .map_err(|error| output_decode_with("parse message HTML", error))?;
-        validate_html_tree(&tree)?;
-        let markdown = converter.tree_to_markdown(&tree);
+        validate_html_tree(&tree.root())?;
+        let markdown = converter
+            .convert(&tree)
+            .map_err(|error| output_decode_with("convert message HTML to markdown", error))?;
         Ok(ReadableBody::Text {
             kind: "markdown",
             text: markdown,
@@ -409,12 +407,17 @@ fn is_encrypted_mime(mime_type: &str) -> bool {
     )
 }
 
-fn validate_html_tree(root: &Rc<htmd::Node>) -> Result<(), GsuiteDispatchError> {
+fn validate_html_tree(root: &htmd::node::Node<'_>) -> Result<(), GsuiteDispatchError> {
     let mut nodes_seen = 0_usize;
-    let mut pending = vec![(Rc::clone(root), 0_usize)];
+    let mut pending = vec![(root.clone(), 0_usize)];
     while let Some((node, depth)) = pending.pop() {
         nodes_seen = nodes_seen.saturating_add(1);
-        let children = node.children.borrow();
+        let mut children = Vec::new();
+        let mut child = node.first_child();
+        while let Some(current) = child {
+            child = current.next_sibling();
+            children.push(current);
+        }
         if depth > MAX_HTML_DEPTH
             || nodes_seen > MAX_HTML_NODES
             || children.len() > MAX_HTML_SIBLINGS
@@ -427,12 +430,7 @@ fn validate_html_tree(root: &Rc<htmd::Node>) -> Result<(), GsuiteDispatchError> 
             );
             return Err(output_decode());
         }
-        pending.extend(
-            children
-                .iter()
-                .rev()
-                .map(|child| (Rc::clone(child), depth + 1)),
-        );
+        pending.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
     }
     Ok(())
 }

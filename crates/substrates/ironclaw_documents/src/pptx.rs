@@ -96,10 +96,10 @@ fn slide_parts(package: &OoxmlPackage) -> Result<Vec<String>, DocumentError> {
         match event {
             Event::Eof => break,
             Event::Start(ref tag) | Event::Empty(ref tag)
-                if local_name(tag.name().as_ref()) == b"Relationship" =>
+                if local_name(tag.name().as_ref()) == "Relationship" =>
             {
-                let id = xml_attribute(tag, b"Id", PRESENTATION_RELS_PART)?;
-                let target = xml_attribute(tag, b"Target", PRESENTATION_RELS_PART)?;
+                let id = xml_attribute(tag, "Id", PRESENTATION_RELS_PART)?;
+                let target = xml_attribute(tag, "Target", PRESENTATION_RELS_PART)?;
                 if let (Some(id), Some(target)) = (id, target)
                     && relationship_targets.insert(id.clone(), target).is_some()
                 {
@@ -126,7 +126,7 @@ fn slide_parts(package: &OoxmlPackage) -> Result<Vec<String>, DocumentError> {
         match event {
             Event::Eof => break,
             Event::Start(ref tag) | Event::Empty(ref tag)
-                if local_name(tag.name().as_ref()) == b"sldId" =>
+                if local_name(tag.name().as_ref()) == "sldId" =>
             {
                 let relationship_id = relationship_id_attribute(tag, PRESENTATION_PART)?
                     .ok_or_else(|| DocumentError::MalformedPart {
@@ -185,26 +185,17 @@ fn slide_text(xml: &str) -> Result<Vec<String>, DocumentError> {
         match &event {
             Event::Eof => break,
             // `a:t` is the DrawingML text element; `p:` elements are structure.
-            Event::Start(tag) if local_name(tag.name().as_ref()) == b"t" => {
+            Event::Start(tag) if local_name(tag.name().as_ref()) == "t" => {
                 in_text = true;
                 current.clear();
             }
-            Event::End(tag) if local_name(tag.name().as_ref()) == b"t" && in_text => {
+            Event::End(tag) if local_name(tag.name().as_ref()) == "t" && in_text => {
                 in_text = false;
                 runs.push(std::mem::take(&mut current));
             }
-            Event::Empty(tag) if local_name(tag.name().as_ref()) == b"t" => {
-                runs.push(String::new())
-            }
+            Event::Empty(tag) if local_name(tag.name().as_ref()) == "t" => runs.push(String::new()),
             Event::Text(text) if in_text => {
-                current.push_str(
-                    &text
-                        .decode()
-                        .map_err(|error| DocumentError::MalformedPart {
-                            part: "slide".to_string(),
-                            detail: error.to_string(),
-                        })?,
-                );
+                current.push_str(text.as_ref());
             }
             _ => {}
         }
@@ -304,12 +295,12 @@ fn replace_slide_text(xml: &str, text: &[String]) -> Result<String, DocumentErro
     let mut wrote_for_current = false;
 
     transform_xml(xml, |event| match event {
-        Event::Start(tag) if local_name(tag.name().as_ref()) == b"t" => {
+        Event::Start(tag) if local_name(tag.name().as_ref()) == "t" => {
             in_text = true;
             wrote_for_current = false;
             Ok(EventAction::Keep)
         }
-        Event::End(tag) if local_name(tag.name().as_ref()) == b"t" && in_text => {
+        Event::End(tag) if local_name(tag.name().as_ref()) == "t" && in_text => {
             in_text = false;
             // A run whose source text was a single event has already been
             // replaced; an empty `<a:t></a:t>` needs the text written here.
@@ -323,18 +314,13 @@ fn replace_slide_text(xml: &str, text: &[String]) -> Result<String, DocumentErro
             }
             Ok(EventAction::Keep)
         }
-        Event::Empty(tag) if local_name(tag.name().as_ref()) == b"t" => {
+        Event::Empty(tag) if local_name(tag.name().as_ref()) == "t" => {
             let replacement = text.get(run_index).cloned().unwrap_or_default();
             run_index += 1;
             if replacement.is_empty() {
                 return Ok(EventAction::Keep);
             }
-            let name = std::str::from_utf8(tag.name().as_ref())
-                .map_err(|error| DocumentError::MalformedPart {
-                    part: "slide".to_string(),
-                    detail: error.to_string(),
-                })?
-                .to_string();
+            let name = tag.name().as_ref().to_string();
             Ok(EventAction::Replace(vec![
                 Event::Start(tag.clone().into_owned()),
                 Event::Text(BytesText::new(&replacement).into_owned()),
@@ -361,8 +347,8 @@ fn next_relationship_id(rels_xml: &str) -> Result<String, DocumentError> {
     let highest = highest_numeric_attribute(
         rels_xml,
         PRESENTATION_RELS_PART,
-        b"Relationship",
-        b"Id",
+        "Relationship",
+        "Id",
         "rId",
         0,
     )?;
@@ -371,7 +357,7 @@ fn next_relationship_id(rels_xml: &str) -> Result<String, DocumentError> {
 
 fn xml_attribute(
     tag: &BytesStart<'_>,
-    name: &[u8],
+    name: &str,
     part: &str,
 ) -> Result<Option<String>, DocumentError> {
     for attribute in tag.attributes() {
@@ -380,12 +366,7 @@ fn xml_attribute(
             detail: error.to_string(),
         })?;
         if local_name(attribute.key.as_ref()) == name {
-            return String::from_utf8(attribute.value.into_owned())
-                .map(Some)
-                .map_err(|error| DocumentError::MalformedPart {
-                    part: part.to_string(),
-                    detail: error.to_string(),
-                });
+            return Ok(Some(attribute.value.into_owned()));
         }
     }
     Ok(None)
@@ -401,13 +382,8 @@ fn relationship_id_attribute(
             detail: error.to_string(),
         })?;
         let key = attribute.key.as_ref();
-        if key.contains(&b':') && local_name(key) == b"id" {
-            return String::from_utf8(attribute.value.into_owned())
-                .map(Some)
-                .map_err(|error| DocumentError::MalformedPart {
-                    part: part.to_string(),
-                    detail: error.to_string(),
-                });
+        if key.contains(':') && local_name(key) == "id" {
+            return Ok(Some(attribute.value.into_owned()));
         }
     }
     Ok(None)
@@ -416,8 +392,8 @@ fn relationship_id_attribute(
 fn highest_numeric_attribute(
     xml: &str,
     part: &str,
-    element: &[u8],
-    attribute_name: &[u8],
+    element: &str,
+    attribute_name: &str,
     prefix: &str,
     initial: u32,
 ) -> Result<u32, DocumentError> {
@@ -455,7 +431,7 @@ fn append_relationship(
 ) -> Result<String, DocumentError> {
     let mut appended = false;
     let out = transform_xml(rels_xml, |event| match event {
-        Event::End(tag) if local_name(tag.name().as_ref()) == b"Relationships" => {
+        Event::End(tag) if local_name(tag.name().as_ref()) == "Relationships" => {
             appended = true;
             let mut relationship = BytesStart::new("Relationship");
             relationship.push_attribute(("Id", id));
@@ -480,20 +456,14 @@ fn append_relationship(
 fn append_slide_id(presentation_xml: &str, relationship_id: &str) -> Result<String, DocumentError> {
     // Slide ids must be unique and >= 256 per the schema; continue from the
     // highest present rather than restarting, or PowerPoint rejects the deck.
-    let highest = highest_numeric_attribute(
-        presentation_xml,
-        PRESENTATION_PART,
-        b"sldId",
-        b"id",
-        "",
-        255,
-    )?;
+    let highest =
+        highest_numeric_attribute(presentation_xml, PRESENTATION_PART, "sldId", "id", "", 255)?;
 
     let mut appended = false;
     let out = transform_xml(presentation_xml, |event| match event {
-        Event::End(tag) if local_name(tag.name().as_ref()) == b"sldIdLst" => {
+        Event::End(tag) if local_name(tag.name().as_ref()) == "sldIdLst" => {
             appended = true;
-            let list_name = String::from_utf8_lossy(tag.name().as_ref()).into_owned();
+            let list_name = tag.name().as_ref().to_string();
             let slide_name = qualified_name(tag.name().as_ref(), "sldId");
             let mut slide_id = BytesStart::new(slide_name);
             slide_id.push_attribute(("id", (highest + 1).to_string().as_str()));
@@ -514,9 +484,9 @@ fn append_slide_id(presentation_xml: &str, relationship_id: &str) -> Result<Stri
     Ok(out)
 }
 
-fn qualified_name(raw: &[u8], local: &str) -> String {
-    match raw.iter().position(|byte| *byte == b':') {
-        Some(index) => format!("{}:{local}", String::from_utf8_lossy(&raw[..index])),
+fn qualified_name(raw: &str, local: &str) -> String {
+    match raw.find(':') {
+        Some(index) => format!("{}:{local}", &raw[..index]),
         None => local.to_string(),
     }
 }
@@ -528,7 +498,7 @@ fn append_content_type_override(
 ) -> Result<String, DocumentError> {
     let mut appended = false;
     let out = transform_xml(content_types_xml, |event| match event {
-        Event::End(tag) if local_name(tag.name().as_ref()) == b"Types" => {
+        Event::End(tag) if local_name(tag.name().as_ref()) == "Types" => {
             appended = true;
             let mut over = BytesStart::new("Override");
             over.push_attribute(("PartName", part_name));

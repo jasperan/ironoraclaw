@@ -16,12 +16,6 @@ struct OllamaShapedStreamingResponse {
     done_reason: Option<String>,
 }
 
-impl GetTokenUsage for OllamaShapedStreamingResponse {
-    fn token_usage(&self) -> Option<RigUsage> {
-        Some(RigUsage::new())
-    }
-}
-
 /// A streaming model whose script the test controls: whether a tool call
 /// is emitted, and whether the provider ever sends a terminal frame.
 #[derive(Clone)]
@@ -31,18 +25,10 @@ struct ScriptedStreamingModel {
 }
 
 impl CompletionModel for ScriptedStreamingModel {
-    type Response = serde_json::Value;
-    type StreamingResponse = OllamaShapedStreamingResponse;
-    type Client = ();
-
-    fn make(_client: &Self::Client, _model: impl Into<String>) -> Self {
-        unimplemented!("constructed directly in tests")
-    }
-
     async fn completion(
         &self,
         _request: RigRequest,
-    ) -> Result<rig::completion::CompletionResponse<Self::Response>, CompletionError> {
+    ) -> Result<rig_core::completion::CompletionResponse, CompletionError> {
         Err(CompletionError::ProviderError(
             "non-streaming path must not be used".to_string(),
         ))
@@ -51,8 +37,9 @@ impl CompletionModel for ScriptedStreamingModel {
     async fn stream(
         &self,
         _request: RigRequest,
-    ) -> Result<StreamingCompletionResponse<Self::StreamingResponse>, CompletionError> {
-        let mut frames = vec![Ok(RawStreamingChoice::Message("partial".to_string()))];
+    ) -> Result<StreamingCompletionResponse, CompletionError> {
+        let mut frames: Vec<Result<RawStreamingChoice, CompletionError>> =
+            vec![Ok(RawStreamingChoice::Message("partial".to_string()))];
         if self.emit_tool_call {
             frames.push(Ok(RawStreamingChoice::ToolCall(RawStreamingToolCall::new(
                 "call-1".to_string(),
@@ -61,11 +48,15 @@ impl CompletionModel for ScriptedStreamingModel {
             ))));
         }
         if let Some(frame) = self.terminal_frame.clone() {
-            frames.push(Ok(RawStreamingChoice::FinalResponse(frame)));
+            let raw = serde_json::to_value(frame).expect("terminal frame serializes");
+            frames.push(Ok(RawStreamingChoice::FinalResponse(
+                StreamFinal::new("test", RigUsage::new()).with_raw(raw),
+            )));
         }
-        Ok(StreamingCompletionResponse::stream(Box::pin(
-            futures::stream::iter(frames),
-        )))
+        Ok(StreamingCompletionResponse::stream(
+            "test",
+            Box::pin(futures::stream::iter(frames)),
+        ))
     }
 }
 
@@ -497,7 +488,7 @@ fn provider_finish_reason_conformance_matrix() {
 /// this fails instead of silently falling back to shape inference.
 #[test]
 fn finish_reason_paths_match_real_rig_response_types() {
-    let openai: rig::providers::openai::completion::CompletionResponse =
+    let openai: rig_core::providers::openai::completion::CompletionResponse =
         serde_json::from_value(serde_json::json!({
             "id": "chatcmpl-1",
             "object": "chat.completion",
@@ -519,7 +510,7 @@ fn finish_reason_paths_match_real_rig_response_types() {
         "rig's OpenAI response must still expose choices[0].finish_reason",
     );
 
-    let anthropic: rig::providers::anthropic::completion::CompletionResponse =
+    let anthropic: rig_core::providers::anthropic::completion::CompletionResponse =
         serde_json::from_value(serde_json::json!({
             "id": "msg_1",
             "model": "claude-sonnet-4",
@@ -536,7 +527,7 @@ fn finish_reason_paths_match_real_rig_response_types() {
         "rig's Anthropic response must still expose stop_reason",
     );
 
-    let ollama: rig::providers::ollama::CompletionResponse =
+    let ollama: rig_core::providers::ollama::CompletionResponse =
         serde_json::from_value(serde_json::json!({
             "model": "llama3.2",
             "created_at": "2026-01-01T00:00:00Z",
@@ -551,7 +542,7 @@ fn finish_reason_paths_match_real_rig_response_types() {
         "rig's Ollama response must still expose done_reason",
     );
 
-    let gemini: rig::providers::gemini::completion::gemini_api_types::GenerateContentResponse =
+    let gemini: rig_core::providers::gemini::completion::gemini_api_types::GenerateContentResponse =
         serde_json::from_value(serde_json::json!({
             "responseId": "resp_1",
             "candidates": [{"content": null, "finishReason": "SAFETY"}],
@@ -570,7 +561,7 @@ fn finish_reason_paths_match_real_rig_response_types() {
     // `promptFeedback.blockReason` in the vocabulary the shared table
     // already speaks. If rig renames either, this fails instead of
     // silently reporting a blocked prompt as a clean stop.
-    let gemini_blocked: rig::providers::gemini::completion::gemini_api_types::GenerateContentResponse =
+    let gemini_blocked: rig_core::providers::gemini::completion::gemini_api_types::GenerateContentResponse =
         serde_json::from_value(serde_json::json!({
             "responseId": "resp_1",
             "candidates": [],
@@ -591,15 +582,15 @@ fn finish_reason_paths_match_real_rig_response_types() {
 /// accepts provider tool calls when the finish reason is `ToolUse`/`Stop`.
 #[test]
 fn provider_finish_reason_outranks_response_shape() {
-    let with_tool_call = OneOrMany::one(AssistantContent::tool_call(
+    let with_tool_call = vec![AssistantContent::tool_call(
         "call_1",
         "search",
         serde_json::json!({"q": "test"}),
-    ));
-    let text_only = OneOrMany::one(AssistantContent::text("hello"));
+    )];
+    let text_only = vec![AssistantContent::text("hello")];
     let usage = RigUsage::new();
 
-    let finish_of = |choice: &OneOrMany<AssistantContent>, provider| {
+    let finish_of = |choice: &[AssistantContent], provider| {
         let (_t, _c, finish, _r, _rd) = extract_response(choice, &usage, provider);
         finish
     };

@@ -448,10 +448,10 @@ impl Metrics {
     /// Width of `text` in points at `size`.
     fn width(&mut self, text: &str, font: BuiltinFont, size: Pt) -> f32 {
         let key = format!("{font:?}");
-        let parsed = self.fonts.entry(key).or_insert_with(|| {
-            let subset = font.get_subset_font();
-            ParsedFont::from_bytes(&subset.bytes, 0, &mut Vec::new())
-        });
+        let parsed = self
+            .fonts
+            .entry(key)
+            .or_insert_with(|| font.get_parsed_font());
         let Some(parsed) = parsed.as_ref() else {
             // Half an em per character is the conventional fallback; only
             // reachable if a standard font fails to parse.

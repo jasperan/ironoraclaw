@@ -157,32 +157,25 @@ fn read_shared_strings(package: &OoxmlPackage) -> Result<Vec<String>, DocumentEr
         match &event {
             Event::Eof => break,
             Event::Start(tag) => match local_name(tag.name().as_ref()) {
-                b"si" => {
+                "si" => {
                     in_item = true;
                     current.clear();
                 }
-                b"rPh" if in_item => phonetic_depth += 1,
+                "rPh" if in_item => phonetic_depth += 1,
                 _ => {}
             },
             Event::End(tag) => match local_name(tag.name().as_ref()) {
-                b"si" if in_item => {
+                "si" if in_item => {
                     in_item = false;
                     strings.push(std::mem::take(&mut current));
                 }
-                b"rPh" if phonetic_depth > 0 => phonetic_depth -= 1,
+                "rPh" if phonetic_depth > 0 => phonetic_depth -= 1,
                 _ => {}
             },
             // A shared string can be split across several `<r>` rich-text runs;
             // concatenating every text event inside `<si>` handles both shapes.
             Event::Text(text) if in_item && phonetic_depth == 0 => {
-                current.push_str(
-                    &text
-                        .decode()
-                        .map_err(|error| DocumentError::MalformedPart {
-                            part: SHARED_STRINGS_PART.to_string(),
-                            detail: error.to_string(),
-                        })?,
-                );
+                current.push_str(text.as_ref());
             }
             _ => {}
         }
@@ -207,10 +200,10 @@ fn sheet_parts(package: &OoxmlPackage) -> Result<Vec<(String, String)>, Document
         match &event {
             Event::Eof => break,
             Event::Start(tag) | Event::Empty(tag) => {
-                if local_name(tag.name().as_ref()) == b"sheet"
-                    && let Some(name) = attribute(tag, b"name")
+                if local_name(tag.name().as_ref()) == "sheet"
+                    && let Some(name) = attribute(tag, "name")
                 {
-                    names.push((name, attribute(tag, b"id").unwrap_or_default()));
+                    names.push((name, attribute(tag, "id").unwrap_or_default()));
                 }
             }
             _ => {}
@@ -297,29 +290,29 @@ fn parse_cells(xml: &str, shared: &[String]) -> Result<Vec<Cell>, DocumentError>
             // self-closing and has no `End`, so latching a flag on it would
             // leave it set and misattribute every later text event.
             Event::Start(tag) => match local_name(tag.name().as_ref()) {
-                b"c" => {
-                    reference = attribute(tag, b"r").unwrap_or_default();
-                    is_shared = attribute(tag, b"t").as_deref() == Some("s");
-                    is_inline = attribute(tag, b"t").as_deref() == Some("inlineStr");
+                "c" => {
+                    reference = attribute(tag, "r").unwrap_or_default();
+                    is_shared = attribute(tag, "t").as_deref() == Some("s");
+                    is_inline = attribute(tag, "t").as_deref() == Some("inlineStr");
                     value.clear();
                     formula.clear();
                     open = true;
                 }
-                b"v" => in_value = true,
-                b"f" => in_formula = true,
-                b"is" if open && is_inline => in_inline_string = true,
-                b"t" if open && in_inline_string => in_inline_text = true,
+                "v" => in_value = true,
+                "f" => in_formula = true,
+                "is" if open && is_inline => in_inline_string = true,
+                "t" if open && in_inline_string => in_inline_text = true,
                 _ => {}
             },
             Event::Empty(tag) => {
                 // A self-closing `<c r=".."/>` is an empty cell: it carries no
                 // value or formula, so it contributes nothing to the read.
-                if local_name(tag.name().as_ref()) == b"c" {
+                if local_name(tag.name().as_ref()) == "c" {
                     open = false;
                 }
             }
             Event::End(tag) => match local_name(tag.name().as_ref()) {
-                b"c" if open => {
+                "c" if open => {
                     open = false;
                     let resolved = if is_shared {
                         let index = value.trim().parse::<usize>().map_err(|error| {
@@ -351,23 +344,18 @@ fn parse_cells(xml: &str, shared: &[String]) -> Result<Vec<Cell>, DocumentError>
                         });
                     }
                 }
-                b"v" => in_value = false,
-                b"f" => in_formula = false,
-                b"t" => in_inline_text = false,
-                b"is" => in_inline_string = false,
+                "v" => in_value = false,
+                "f" => in_formula = false,
+                "t" => in_inline_text = false,
+                "is" => in_inline_string = false,
                 _ => {}
             },
             Event::Text(text) => {
-                let decoded = text
-                    .decode()
-                    .map_err(|error| DocumentError::MalformedPart {
-                        part: "worksheet".to_string(),
-                        detail: error.to_string(),
-                    })?;
+                let decoded = text.as_ref();
                 if in_value || in_inline_text {
-                    value.push_str(&decoded);
+                    value.push_str(decoded);
                 } else if in_formula {
-                    formula.push_str(&decoded);
+                    formula.push_str(decoded);
                 }
             }
             _ => {}
@@ -406,12 +394,12 @@ fn set_cell_formula(xml: &str, target: &str, formula: &str) -> Result<String, Do
             Event::Start(tag) | Event::Empty(tag) => {
                 let qname = tag.name();
                 match local_name(qname.as_ref()) {
-                    b"row" if matches!(event, Event::Empty(_)) => {
+                    "row" if matches!(event, Event::Empty(_)) => {
                         // `<row r="N"/>` is an existing but empty row. Emitting
                         // a fresh row for the same index would give Excel two
                         // rows with the same `r`, which it repairs by dropping
                         // content.
-                        let row_number = attribute(tag, b"r").and_then(|r| r.parse::<u32>().ok());
+                        let row_number = attribute(tag, "r").and_then(|r| r.parse::<u32>().ok());
                         if !wrote && row_number == Some(target_row) {
                             wrote = true;
                             return Ok(EventAction::Replace(new_row(target_row, &target, formula)));
@@ -428,8 +416,8 @@ fn set_cell_formula(xml: &str, target: &str, formula: &str) -> Result<String, Do
                         }
                         Ok(EventAction::Keep)
                     }
-                    b"row" => {
-                        let row_number = attribute(tag, b"r").and_then(|r| r.parse::<u32>().ok());
+                    "row" => {
+                        let row_number = attribute(tag, "r").and_then(|r| r.parse::<u32>().ok());
                         in_target_row = row_number == Some(target_row);
                         if in_target_row {
                             row_seen = true;
@@ -448,8 +436,8 @@ fn set_cell_formula(xml: &str, target: &str, formula: &str) -> Result<String, Do
                         }
                         Ok(EventAction::Keep)
                     }
-                    b"c" if in_target_row && !wrote => {
-                        let reference = attribute(tag, b"r").unwrap_or_default();
+                    "c" if in_target_row && !wrote => {
+                        let reference = attribute(tag, "r").unwrap_or_default();
                         let Some(column) = column_of(&reference) else {
                             return Ok(EventAction::Keep);
                         };
@@ -469,7 +457,7 @@ fn set_cell_formula(xml: &str, target: &str, formula: &str) -> Result<String, Do
                             if matches!(event, Event::Start(_)) {
                                 dropping = 1;
                             }
-                            let style = attribute(tag, b"s");
+                            let style = attribute(tag, "s");
                             return Ok(EventAction::Replace(formula_cell(
                                 &target,
                                 formula,
@@ -492,13 +480,13 @@ fn set_cell_formula(xml: &str, target: &str, formula: &str) -> Result<String, Do
             Event::End(tag) => {
                 // Target row sorts after every existing row: append it at the
                 // end of the sheet data.
-                if local_name(tag.name().as_ref()) == b"sheetData" && !wrote {
+                if local_name(tag.name().as_ref()) == "sheetData" && !wrote {
                     wrote = true;
                     let mut events = new_row(target_row, &target, formula);
                     events.push(Event::End(BytesEnd::new("sheetData")));
                     return Ok(EventAction::Replace(events));
                 }
-                if local_name(tag.name().as_ref()) == b"row" && in_target_row {
+                if local_name(tag.name().as_ref()) == "row" && in_target_row {
                     in_target_row = false;
                     if !wrote {
                         // Target column is past every existing cell in the row.
@@ -555,11 +543,11 @@ fn force_full_recalc(workbook_xml: &str) -> Result<String, DocumentError> {
     let mut saw_calc_pr = false;
     transform_xml(workbook_xml, |event| match event {
         Event::Start(tag) | Event::Empty(tag) => {
-            if local_name(tag.name().as_ref()) == b"calcPr" {
+            if local_name(tag.name().as_ref()) == "calcPr" {
                 saw_calc_pr = true;
                 let mut replacement = BytesStart::new("calcPr");
                 for attribute in tag.attributes().flatten() {
-                    if local_name(attribute.key.as_ref()) != b"fullCalcOnLoad" {
+                    if local_name(attribute.key.as_ref()) != "fullCalcOnLoad" {
                         replacement.push_attribute(attribute);
                     }
                 }
@@ -570,7 +558,7 @@ fn force_full_recalc(workbook_xml: &str) -> Result<String, DocumentError> {
             }
             Ok(EventAction::Keep)
         }
-        Event::End(tag) if local_name(tag.name().as_ref()) == b"workbook" && !saw_calc_pr => {
+        Event::End(tag) if local_name(tag.name().as_ref()) == "workbook" && !saw_calc_pr => {
             let mut calc_pr = BytesStart::new("calcPr");
             calc_pr.push_attribute(("fullCalcOnLoad", "1"));
             Ok(EventAction::Replace(vec![
@@ -629,9 +617,9 @@ fn relationship_targets(
         match event {
             Event::Eof => break,
             Event::Start(ref tag) | Event::Empty(ref tag) => {
-                if local_name(tag.name().as_ref()) == b"Relationship"
+                if local_name(tag.name().as_ref()) == "Relationship"
                     && let (Some(id), Some(target)) =
-                        (attribute(tag, b"Id"), attribute(tag, b"Target"))
+                        (attribute(tag, "Id"), attribute(tag, "Target"))
                     && out.insert(id.clone(), target).is_some()
                 {
                     return Err(DocumentError::MalformedPart {
@@ -678,16 +666,16 @@ fn reject_grouped_formula_target(xml: &str, target: &str) -> Result<(), Document
             })?;
         match event {
             Event::Eof => return Ok(()),
-            Event::Start(ref tag) if local_name(tag.name().as_ref()) == b"c" => {
-                in_target = attribute(tag, b"r").as_deref() == Some(target);
+            Event::Start(ref tag) if local_name(tag.name().as_ref()) == "c" => {
+                in_target = attribute(tag, "r").as_deref() == Some(target);
             }
-            Event::End(ref tag) if local_name(tag.name().as_ref()) == b"c" => {
+            Event::End(ref tag) if local_name(tag.name().as_ref()) == "c" => {
                 in_target = false;
             }
             Event::Start(ref tag) | Event::Empty(ref tag)
-                if in_target && local_name(tag.name().as_ref()) == b"f" =>
+                if in_target && local_name(tag.name().as_ref()) == "f" =>
             {
-                if let Some(kind) = attribute(tag, b"t")
+                if let Some(kind) = attribute(tag, "t")
                     && matches!(kind.as_str(), "shared" | "array" | "dataTable")
                 {
                     return Err(DocumentError::InapplicableEdit {
@@ -701,10 +689,9 @@ fn reject_grouped_formula_target(xml: &str, target: &str) -> Result<(), Document
     }
 }
 
-fn attribute(tag: &BytesStart<'_>, name: &[u8]) -> Option<String> {
+fn attribute(tag: &BytesStart<'_>, name: &str) -> Option<String> {
     tag.attributes().flatten().find_map(|attribute| {
-        (local_name(attribute.key.as_ref()) == name)
-            .then(|| String::from_utf8_lossy(&attribute.value).into_owned())
+        (local_name(attribute.key.as_ref()) == name).then(|| attribute.value.into_owned())
     })
 }
 
