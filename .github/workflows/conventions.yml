@@ -1,0 +1,32 @@
+name: Conventions
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  conventions:
+    name: Conventions and Python checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Architecture conventions (Oracle backend, safety shim, CLAUDE.md paths)
+        run: python3 -m unittest discover -s tests/conventions -v
+
+      - name: OCI GenAI proxy tests
+        run: python3 -m unittest discover -s oci-genai -v
+
+      - name: No panics in changed production code
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python3 scripts/check_no_panics.py --self-test
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            python3 scripts/check_no_panics.py --base "origin/$BASE_REF" --head HEAD
+          fi
