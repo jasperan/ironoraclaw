@@ -18,7 +18,7 @@ chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 cron = "0.17"
 hex = "0.4"
-deadpool-postgres = "0.14"
+deadpool-postgres = "0.15"
 ironclaw_common = { path = "../../contracts/ironclaw_common" }
 ironclaw_host_api = { path = "../../contracts/ironclaw_host_api" }
 ironclaw_libsql_runtime = { path = "../../substrates/ironclaw_libsql_runtime" }

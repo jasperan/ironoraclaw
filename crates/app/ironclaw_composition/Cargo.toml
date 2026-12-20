@@ -42,7 +42,7 @@ test-support = [
 async-trait = "0.1"
 base64 = "0.23"
 chrono = "0.4"
-deadpool-postgres = "0.14"
+deadpool-postgres = "0.15"
 futures = "0.3"
 ironclaw_auth = { path = "../../domains/ironclaw_auth" }
 ironclaw_common = { path = "../../contracts/ironclaw_common" }

@@ -15,7 +15,7 @@ layer = "substrates"
 
 [dependencies]
 async-trait = "0.1"
-deadpool-postgres = "0.14"
+deadpool-postgres = "0.15"
 hex = "0.4"
 ironclaw_event_log = { path = "../ironclaw_event_log", version = "0.1.0" }
 ironclaw_filesystem = { path = "../../substrates/ironclaw_filesystem", version = "0.1.0" }
