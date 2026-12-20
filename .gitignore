@@ -174,3 +174,8 @@ SKILLS_EXECUTION_SUMMARY.md
 .omx/context/
 .omx/plans/
 .claude/launch.json
+
+# Agent tooling state
+.omo/
+.ckg/
+.smart_goal_state.json
