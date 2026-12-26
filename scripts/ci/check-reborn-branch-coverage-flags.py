@@ -12,11 +12,7 @@ DEFAULT_PATHS = (
     pathlib.Path(".github/workflows/reborn-tests.yml"),
     pathlib.Path("scripts/ci/reborn-coverage-lane-run.sh"),
 )
-PINNED_BRANCH_TOOLCHAIN = "nightly-2025-11-01"
-COMPATIBILITY_FEATURES = (
-    "-Zcrate-attr=feature("
-    "array_windows,debug_closure_helpers,slice_as_array)"
-)
+PINNED_BRANCH_TOOLCHAIN = "nightly-2026-11-24"
 
 
 def logical_lines(text: str) -> list[str]:
@@ -30,8 +26,6 @@ def main() -> int:
     paths = tuple(args.paths) or DEFAULT_PATHS
     exports: list[tuple[pathlib.Path, int, str]] = []
     toolchains: list[tuple[pathlib.Path, int, str]] = []
-    bootstraps: list[tuple[pathlib.Path, int]] = []
-    compatibility_flags: list[tuple[pathlib.Path, int]] = []
     failures: list[str] = []
     for path in paths:
         if not path.is_file():
@@ -64,13 +58,9 @@ def main() -> int:
                 if toolchain != PINNED_BRANCH_TOOLCHAIN:
                     failures.append(
                         f"{path}:{line_number}: branch coverage must pin "
-                        f"{PINNED_BRANCH_TOOLCHAIN} (LLVM 21.1.3); newer LLVM "
-                        "versions crash on async generic branch mappings"
+                        f"{PINNED_BRANCH_TOOLCHAIN} (LLVM 23); LLVM 21 and 22 "
+                        "crash on async_trait branch mappings"
                     )
-            if stripped == 'RUSTC_BOOTSTRAP: "1"':
-                bootstraps.append((path, line_number))
-            if COMPATIBILITY_FEATURES in stripped:
-                compatibility_flags.append((path, line_number))
             if (
                 "cargo llvm-cov" in line
                 and "--branch" in line
@@ -80,8 +70,8 @@ def main() -> int:
                 if "--skip-functions" not in line:
                     failures.append(
                         f"{path}:{line_number}: branch LCOV export must use "
-                        "--skip-functions because the gate consumes only line "
-                        "and branch records"
+                        "--skip-functions because llvm-cov crashes on "
+                        "function records without a code region"
                     )
                 test_position = line.find(" test ")
                 ignore_rust_version_position = line.find("--ignore-rust-version")
@@ -103,23 +93,12 @@ def main() -> int:
         failures.append(
             f"expected 4 pinned branch coverage toolchains, found {len(toolchains)}"
         )
-    if len(bootstraps) != 4:
-        failures.append(
-            f"expected 4 coverage-only RUSTC_BOOTSTRAP envelopes, "
-            f"found {len(bootstraps)}"
-        )
-    if len(compatibility_flags) != 4:
-        failures.append(
-            f"expected 4 exact coverage compatibility feature sets, "
-            f"found {len(compatibility_flags)}; required {COMPATIBILITY_FEATURES}"
-        )
     if failures:
         print("\n".join(failures), file=sys.stderr)
         return 1
     print(
         f"Reborn branch coverage export check passed "
-        f"({len(exports)} exports, {len(toolchains)} LLVM 21.1.3 toolchains, "
-        f"{len(compatibility_flags)} compatibility envelopes)"
+        f"({len(exports)} exports, {len(toolchains)} pinned LLVM 23 toolchains)"
     )
     return 0
 

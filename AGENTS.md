@@ -34,7 +34,7 @@ only; the cargo-dist release lane is outside it, because no job there names
 container matrix entries only — hosted-runner entries resolve the pin from
 `rust-toolchain.toml` themselves but get no mold and no explicit
 `RUSTUP_TOOLCHAIN` export. That condition is itself pinned, in both the
-generated workflow and `.github/dist-build-setup.yml`. The two `nightly-2025-11-01` coverage
+generated workflow and `.github/dist-build-setup.yml`. The two `nightly-2026-11-24` coverage
 lanes pass an explicit `toolchain:` input, and Docker builds are the one path
 outside this contract
 (the build context excludes `rust-toolchain.toml`, so images stay on their

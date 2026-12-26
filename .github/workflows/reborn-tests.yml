@@ -271,9 +271,8 @@ jobs:
       # Plain (pull-request, merge-queue, dispatch) runs build on the pinned
       # stable toolchain with the same mold RUSTFLAGS as the root, QA and
       # integration lanes, so all of them share one build-cache lineage and
-      # one artifact graph. `cargo check --workspace --all-targets` on 1.98.0
-      # passes without the nightly crate attributes below, which only the
-      # instrumented coverage build on main still compiles with.
+      # one artifact graph. Only the instrumented coverage build on main uses
+      # the pinned nightly below, for `--branch`.
       - name: Install Rust
         if: needs.changes.outputs.run_coverage != 'true'
         uses: ./.github/actions/setup-rust
@@ -284,14 +283,9 @@ jobs:
         if: needs.changes.outputs.run_coverage == 'true'
         uses: ./.github/actions/setup-rust
         with:
-          toolchain: nightly-2025-11-01
+          toolchain: nightly-2026-11-24
           components: llvm-tools-preview
           mold: true
-          # Nightly crate attributes this lane compiles with. They live here,
-          # not in a job-level `env: RUSTFLAGS:`, because a job env key is
-          # re-applied to every step and would shadow the composite's
-          # $GITHUB_ENV write — silently dropping the mold linker flags.
-          extra_rustflags: "-Zcrate-attr=feature(array_windows,debug_closure_helpers,slice_as_array)"
 
       - name: Resolve bucket settings
         id: bucket-settings
@@ -406,7 +400,7 @@ jobs:
           # written once per lockfile by the first job to finish, and those
           # jobs build the same complete integration-test closure, so whichever
           # wins saves the same content. Everything else restores.
-          shared-key: ${{ needs.changes.outputs.run_coverage == 'true' && 'reborn-tests-crates-cov-llvm21' || 'reborn-hermetic' }}
+          shared-key: ${{ needs.changes.outputs.run_coverage == 'true' && 'reborn-tests-crates-cov-llvm23' || 'reborn-hermetic' }}
           # Saved from pushes to main only; pull-request and merge-queue runs
           # restore. A merge_group save lands on the queue entry's own
           # gh-readonly-queue ref, which no pull request and no later queue
@@ -446,11 +440,6 @@ jobs:
           CARGO_PACKAGES: ${{ toJSON(matrix.bucket.cargo_packages || fromJSON('[]')) }}
           EXACT_TARGETS: ${{ toJSON(matrix.bucket.exact_targets || fromJSON('[]')) }}
           COLLECT_COVERAGE: ${{ needs.changes.outputs.run_coverage }}
-          # Branch-coverage compatibility envelope for the instrumented push
-          # run (scripts/ci/check-reborn-branch-coverage-flags.py counts it).
-          # Step-scoped: the hermetic wrapper drops it either way, and a
-          # job-level RUST* key would enter the shared rust-cache key.
-          RUSTC_BOOTSTRAP: "1"
         run: |
           echo "Running Reborn crate bucket: ${BUCKET_NAME}"
           printf '%s\n' "${BUCKET_PACKAGES}" | jq -r '.[] | "- " + .'
@@ -789,14 +778,9 @@ jobs:
         if: needs.changes.outputs.run_coverage == 'true'
         uses: ./.github/actions/setup-rust
         with:
-          toolchain: nightly-2025-11-01
+          toolchain: nightly-2026-11-24
           components: llvm-tools-preview
           mold: true
-          # Nightly crate attributes this lane compiles with. They live here,
-          # not in a job-level `env: RUSTFLAGS:`, because a job env key is
-          # re-applied to every step and would shadow the composite's
-          # $GITHUB_ENV write — silently dropping the mold linker flags.
-          extra_rustflags: "-Zcrate-attr=feature(array_windows,debug_closure_helpers,slice_as_array)"
 
       - name: Install cargo-nextest
         if: needs.changes.outputs.run_coverage != 'true'
@@ -846,7 +830,7 @@ jobs:
           # above) keeps an instrumented (llvm-cov) build from ever evicting
           # or being evicted by a plain one — the artifacts are incompatible.
           # Plain runs share the `reborn-hermetic` lineage (see crate-tests).
-          shared-key: ${{ needs.changes.outputs.run_coverage == 'true' && 'reborn-integration-cov-llvm21' || 'reborn-hermetic' }}
+          shared-key: ${{ needs.changes.outputs.run_coverage == 'true' && 'reborn-integration-cov-llvm23' || 'reborn-hermetic' }}
           # Saved from pushes to main only; pull-request and merge-queue runs
           # restore. A merge_group save lands on the queue entry's own
           # gh-readonly-queue ref, which no pull request and no later queue
@@ -865,11 +849,6 @@ jobs:
           REBORN_COV_LANES_JSON: ${{ toJSON(matrix.batch.lanes) }}
           REBORN_COV_LANE_TEST_TIMEOUT: 45m
           REBORN_COV_COLLECT: ${{ needs.changes.outputs.run_coverage }}
-          # Branch-coverage compatibility envelope for the instrumented push
-          # run (scripts/ci/check-reborn-branch-coverage-flags.py counts it).
-          # Step-scoped: the hermetic wrapper drops it either way, and a
-          # job-level RUST* key would enter the shared rust-cache key.
-          RUSTC_BOOTSTRAP: "1"
         run: |
           if [[ "${REBORN_COV_COLLECT}" == "true" ]]; then
             # A shared instrumented cache can contain profraw from another
