@@ -111,7 +111,7 @@ tokio-util = { version = "0.7", features = ["rt"] }
 # Durable-ledger contract tests drive the libSQL/Postgres RootFilesystem
 # backends directly; the Postgres leg builds its own pool. libSQL leg runs
 # embedded; Postgres leg needs a DB URL.
-deadpool-postgres = "0.14"
+deadpool-postgres = "0.15"
 tokio-postgres = "0.7"
 libsql = { version = "0.10", default-features = false, features = ["core", "replication", "remote", "tls"] }
 # Captures per-test tracing output so the command-palette parse/rejection
