@@ -186,7 +186,9 @@ jobs:
       - name: Generate coverage
         run: cargo llvm-cov --branch --skip-functions ${{ matrix.flags }} --workspace --lcov --output-path lcov.info test --ignore-rust-version
 
+      # Only the canonical repository is registered with Codecov.
       - name: Upload to Codecov
+        if: github.repository == 'nearai/ironclaw'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: lcov.info
@@ -362,7 +364,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload to Codecov
-        if: always()
+        if: always() && github.repository == 'nearai/ironclaw'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: e2e-coverage.info

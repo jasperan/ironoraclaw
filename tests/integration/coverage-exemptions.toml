@@ -127,3 +127,22 @@ module = "crates/contracts/ironclaw_loop_contracts/src/lib.rs"
 reason = "Declaration-only public facade with no executable Rust statements; rustc emits no LCOV source record. Executable loop-contract behavior remains covered in the owned implementation modules."
 issue  = "https://github.com/nearai/ironclaw/issues/6524"
 
+# IronOraClaw's Oracle backends. Every statement in these files runs against a
+# live Oracle AI Database through the shared conformance suites, which skip when
+# IRONORACLAW_TEST_ORACLE_CONNECT is unset; CI has no such database. The pure
+# helpers in `oracle/sql.rs` and `oracle/filter.rs` stay in the denominator.
+
+[[exemption]]
+module = "crates/substrates/ironclaw_filesystem/src/oracle.rs"
+reason = "Runs only against a live Oracle AI Database, which CI does not provide."
+issue  = "https://github.com/jasperan/ironoraclaw/pull/11"
+
+[[exemption]]
+module = "crates/substrates/ironclaw_filesystem/src/oracle/ops.rs"
+reason = "Runs only against a live Oracle AI Database, which CI does not provide."
+issue  = "https://github.com/jasperan/ironoraclaw/pull/11"
+
+[[exemption]]
+module = "crates/domains/ironclaw_triggers/src/oracle.rs"
+reason = "Runs only against a live Oracle AI Database, which CI does not provide."
+issue  = "https://github.com/jasperan/ironoraclaw/pull/11"

@@ -1976,6 +1976,9 @@ async def test_reborn_v2_configure_modal_traps_and_restores_keyboard_focus(
             "button", name=SEL_V2["extension_dialog_save_name"]
         )
         await expect(close_button).to_be_focused()
+        # The setup form loads after the dialog opens; until Save is enabled the
+        # focus trap has no later control to wrap to.
+        await expect(save_button).to_be_enabled()
 
         await page.keyboard.press("Shift+Tab")
         await expect(save_button).to_be_focused()
