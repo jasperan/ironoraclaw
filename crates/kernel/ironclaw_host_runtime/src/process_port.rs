@@ -478,7 +478,12 @@ async fn execute_local_command(
         c.args(["/C", cmd]);
         c
     } else {
-        let mut c = Command::new("sh");
+        // An absolute path lets std use `posix_spawn`. Searching the child's
+        // scrubbed PATH for `sh` makes it `fork` instead, which duplicates this
+        // process's address space and fails with ENOMEM when that is large.
+        let mut c = Command::new("/bin/sh");
+        #[cfg(unix)]
+        c.arg0("sh");
         c.args(["-c", cmd]);
         c
     };
@@ -828,6 +833,29 @@ mod tests {
 
         assert!(supported.supports_credentialed_command());
         assert!(!unsupported.supports_credentialed_command());
+    }
+
+    /// Finding the shell through the child's PATH would make std `fork` this
+    /// process instead of using `posix_spawn`.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn local_shell_is_not_looked_up_through_the_command_path() {
+        let workdir = tempfile::tempdir().unwrap();
+        let env = HashMap::from([("PATH".to_string(), "/nonexistent".to_string())]);
+
+        let (output, exit_code) = execute_local_command(
+            &ResourceScope::system(),
+            "echo shell-ran",
+            &workdir.path().to_path_buf(),
+            Duration::from_secs(10),
+            &env,
+            HostProcessEnvMode::Scrubbed,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(exit_code, 0);
+        assert!(output.preview.contains("shell-ran"));
     }
 
     #[tokio::test]
