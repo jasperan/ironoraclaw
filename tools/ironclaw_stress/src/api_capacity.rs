@@ -228,6 +228,10 @@ struct ApiSessionResponse {
     session_channel_extension_id: Option<String>,
 }
 
+/// How long a message is resent while the thread's previous run closes.
+const BUSY_RESEND_WINDOW: Duration = Duration::from_secs(5);
+const BUSY_RESEND_INTERVAL: Duration = Duration::from_millis(100);
+
 #[derive(Clone)]
 struct ApiHarness {
     client: Client,
@@ -1641,6 +1645,10 @@ impl ApiHarness {
         Ok(self)
     }
 
+    /// Submit one message. The assistant's final text can be visible shortly
+    /// before its run closes; a message sent in that window comes back
+    /// `deferred_busy` with a request to resend it, so it is resent as a new
+    /// client action until the thread is idle or [`BUSY_RESEND_WINDOW`] ends.
     async fn send_message(
         &self,
         user: &ApiUser,
@@ -1663,14 +1671,24 @@ impl ApiHarness {
             };
         };
         body["thread_id"] = Value::String(user.thread_id.clone());
-        self.request_json(
-            user,
-            name,
-            Method::POST,
-            &format!("/api/webchat/v2/channels/{extension_id}/messages"),
-            Some(body),
-        )
-        .await
+        let path = format!("/api/webchat/v2/channels/{extension_id}/messages");
+        let client_action_id = body["client_action_id"].as_str().map(str::to_string);
+        let deadline = Instant::now() + BUSY_RESEND_WINDOW;
+        let mut resends = 0usize;
+        loop {
+            let result = self
+                .request_json(user, name, Method::POST, &path, Some(body.clone()))
+                .await;
+            let deferred = result.value.as_ref().is_ok_and(deferred_busy);
+            if !deferred || Instant::now() >= deadline {
+                return result;
+            }
+            tokio::time::sleep(BUSY_RESEND_INTERVAL).await;
+            resends += 1;
+            if let Some(id) = &client_action_id {
+                body["client_action_id"] = Value::String(format!("{id}:resend-{resends}"));
+            }
+        }
     }
 
     async fn create_thread(
@@ -2425,6 +2443,10 @@ fn extract_thread_id(value: &Value) -> Option<String> {
         .or_else(|| value.get("thread_id"))
         .and_then(Value::as_str)
         .map(str::to_string)
+}
+
+fn deferred_busy(value: &Value) -> bool {
+    value.get("outcome").and_then(Value::as_str) == Some("deferred_busy")
 }
 
 fn submitted_or_already_submitted(value: &Value) -> bool {
@@ -3212,6 +3234,58 @@ mod tests {
         assert_eq!(body["thread_id"], "thread-1");
         assert_eq!(body["client_action_id"], "action-1");
         assert_eq!(body["content"], "hello");
+    }
+
+    #[tokio::test]
+    async fn message_send_resends_while_the_previous_run_closes() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("listener address");
+        let server = tokio::spawn(async move {
+            let mut action_ids = Vec::new();
+            for outcome in ["deferred_busy", "submitted"] {
+                let (mut stream, _) = listener.accept().await.expect("accept");
+                let request = read_test_http_request(&mut stream).await;
+                let body_start = find_header_end(&request).expect("message headers") + 4;
+                let body: Value =
+                    serde_json::from_slice(&request[body_start..]).expect("message body");
+                action_ids.push(body["client_action_id"].as_str().map(str::to_string));
+                write_json_response(&mut stream, 200, &json!({ "outcome": outcome }))
+                    .await
+                    .expect("write response");
+            }
+            action_ids
+        });
+
+        let mut args = parsed_api_args(&[]);
+        args.api_base_url = Some(format!("http://{address}"));
+        let mut harness = ApiHarness::new(&args).expect("build harness");
+        harness.session_channel_extension_id = Some("web-app".to_string());
+        let user = ApiUser {
+            index: 0,
+            label: "stress-user".to_string(),
+            bearer_token: Some("session-token".to_string()),
+            thread_id: "thread-1".to_string(),
+            extra_thread_ids: Vec::new(),
+        };
+        let accepted = harness
+            .send_message(
+                &user,
+                "send_message",
+                json!({"client_action_id": "action-1", "content": "hello"}),
+            )
+            .await
+            .value
+            .expect("message send succeeds");
+
+        assert!(submitted_or_already_submitted(&accepted));
+        assert_eq!(
+            server.await.expect("server task"),
+            [
+                Some("action-1".to_string()),
+                Some("action-1:resend-1".to_string())
+            ],
+            "a deferred message is resent as a new client action"
+        );
     }
 
     #[test]

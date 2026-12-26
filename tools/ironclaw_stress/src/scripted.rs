@@ -48,7 +48,7 @@
 //!   trusted even when a later checkpoint finds this operation's token (a
 //!   hard failure). A write/append step is retried only when the
 //!   observation's `recovery.same_call_retry` explicitly permits replaying
-//!   the identical call. `allowed` retries immediately;
+//!   the identical call. `allowed` retries after a short staggered backoff;
 //!   `allowed_after_delay` must include `retry_after_ms`, and the driver
 //!   emits placeholders until that delay expires. The same plan step is
 //!   then re-opened with a fresh call id up to [`MAX_WRITE_ATTEMPTS`] total
@@ -86,7 +86,9 @@
 //! Final verdicts remove the session; the driver evicts the oldest session
 //! when its capacity is exceeded, so the map stays bounded.
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
 use clap::ValueEnum;
@@ -805,7 +807,8 @@ pub(crate) struct ScriptedSession {
     /// this flag.
     pub(crate) structured_error: bool,
     /// Structured-error attempts of the current (last emitted) write or
-    /// append step, recorded as they arrive. `allowed` retries immediately;
+    /// append step, recorded as they arrive. `allowed` retries after a short
+    /// [`contention_backoff`];
     /// `allowed_after_delay` requires `retry_after_ms` and waits until that
     /// deadline. While below [`MAX_WRITE_ATTEMPTS`] the step stays open
     /// instead of advancing. The counter resets when the step completes
@@ -817,8 +820,8 @@ pub(crate) struct ScriptedSession {
     /// step for another emission (fresh call id) instead of emitting a
     /// placeholder or the next plan step.
     pub(crate) write_retry_pending: bool,
-    /// Earliest instant at which an `allowed_after_delay` retry may be
-    /// emitted. `None` means an explicitly immediate retry.
+    /// Earliest instant at which the pending retry may be emitted. `None`
+    /// when no retry is pending.
     pub(crate) retry_not_before: Option<Instant>,
     /// Interim placeholder responses emitted while the next step's tool is
     /// not yet advertised; reaching [`UNDISCLOSED_ATTEMPTS`] finalizes the
@@ -1254,13 +1257,15 @@ fn record_step_result(session: &mut ScriptedSession, result_text: &str, now: Ins
                     session.write_attempts += 1;
                     if session.write_attempts < MAX_WRITE_ATTEMPTS {
                         let retry_not_before = match retry_timing {
-                            RetryTiming::Immediate => Some(None),
-                            RetryTiming::After(delay) => now.checked_add(delay).map(Some),
+                            RetryTiming::Allowed => now.checked_add(contention_backoff(
+                                &session.op,
+                                session.write_attempts,
+                            )),
+                            RetryTiming::After(delay) => now.checked_add(delay),
                         };
-                        if let Some(retry_not_before) = retry_not_before {
-                            // Re-open the same step with a fresh call id.
-                            // Delayed recovery remains pending until the
-                            // provider-specified deadline.
+                        if retry_not_before.is_some() {
+                            // Re-open the same step with a fresh call id once
+                            // the deadline has passed.
                             session.write_retry_pending = true;
                             session.retry_not_before = retry_not_before;
                             return;
@@ -1488,7 +1493,7 @@ fn conversation_has_result(
 /// read-back token scan stays the arbiter for unstructured text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RetryTiming {
-    Immediate,
+    Allowed,
     After(Duration),
 }
 
@@ -1503,15 +1508,29 @@ fn is_structured_error_result(text: &str) -> bool {
     structured_error_observation(text).is_some()
 }
 
-/// Parse the recovery contract for an identical write replay. Immediate
-/// retries require `allowed`. Delayed retries require both
+/// Pause before replaying a write whose observation allows a retry without
+/// naming a delay. Writers that share one mock latency would otherwise retry
+/// in lockstep, and one of them can lose the compare-and-swap race on every
+/// bounded attempt. The slot depends on the operation and the attempt, so
+/// colliding writers spread out and runs stay reproducible.
+fn contention_backoff(op: &ScriptedOp, attempt: usize) -> Duration {
+    const BASE_MS: u64 = 100;
+    const SLOT_MS: u64 = 200;
+    const SLOTS: u64 = 8;
+    let mut hasher = DefaultHasher::new();
+    (op.identity(), attempt).hash(&mut hasher);
+    Duration::from_millis(BASE_MS + SLOT_MS * (hasher.finish() % SLOTS))
+}
+
+/// Parse the recovery contract for an identical write replay. `allowed`
+/// retries after a short [`contention_backoff`]. Delayed retries require both
 /// `allowed_after_delay` and an explicit `retry_after_ms`; a missing or
 /// malformed delay fails closed rather than being treated as zero.
 fn structured_error_retry_timing(text: &str) -> Option<RetryTiming> {
     let observation = structured_error_observation(text)?;
     let recovery = observation.get("recovery")?;
     match recovery.get("same_call_retry").and_then(Value::as_str)? {
-        "allowed" => Some(RetryTiming::Immediate),
+        "allowed" => Some(RetryTiming::Allowed),
         "allowed_after_delay" => recovery
             .get("retry_after_ms")
             .and_then(Value::as_u64)
@@ -3861,13 +3880,19 @@ mod tests {
         let mut driver = ScriptedDriver::new(16);
         let mut messages = vec![user(&marker)];
         let mut round = 0usize;
+        let mut now = std::time::Instant::now();
         loop {
-            let (decision, decided_op) = driver.decide(
+            let (decision, decided_op) = driver.decide_at(
                 &json!({ "messages": messages.clone() }),
                 &available,
                 &format!("call-{round}"),
+                now,
             );
             assert_eq!(decided_op.as_ref(), Some(&parsed), "round {round}");
+            if let ScriptedDecision::RetryAfter(delay) = decision {
+                now += delay;
+                continue;
+            }
             round += 1;
             match decision {
                 ScriptedDecision::ToolCalls(calls) => {
@@ -3932,6 +3957,50 @@ mod tests {
         assert!(
             driver.call_to_session.is_empty(),
             "finalized sessions release their call ids"
+        );
+    }
+
+    #[test]
+    fn contending_writers_back_off_before_an_allowed_replay() {
+        let hot = |op_id| op(ScriptKey::MemoryRoundtrip, "u0", op_id, 4096);
+        let schedule = |op_id| [1, 2].map(|attempt| contention_backoff(&hot(op_id), attempt));
+        for (left, right) in [("h0-0", "h1-0"), ("h0-1", "h1-1"), ("h0-2", "h1-2")] {
+            assert_ne!(
+                schedule(left),
+                schedule(right),
+                "{left} and {right} must not retry in lockstep"
+            );
+        }
+
+        let available = tools(&["ironclaw__memory__write", "ironclaw__memory__read"]);
+        let parsed = hot("h0-2");
+        let marker = marker_message(ScriptKey::MemoryRoundtrip, "u0", "h0-2", 4096);
+        let mut driver = ScriptedDriver::new(8);
+        let started = std::time::Instant::now();
+        let (first, _) = driver.decide_at(
+            &json!({ "messages": [user(&marker)] }),
+            &available,
+            "call-0",
+            started,
+        );
+        let ScriptedDecision::ToolCalls(calls) = first else {
+            panic!("expected initial write");
+        };
+        let error_obs = r#"{"schema_version":1,"status":"error","summary":"the tool call failed","detail":{"kind":"generic_failure","failure_kind":"operation_failed"},"artifacts":[],"recovery":{"same_call_retry":"allowed","recovery_hint":"respect_failure_constraint"},"trust":"untrusted_tool_output"}"#;
+        let (decision, _) = driver.decide_at(
+            &json!({
+                "messages": [
+                    tool_call_message("call-0", &calls[0]),
+                    tool_result_message("call-0", error_obs),
+                ]
+            }),
+            &available,
+            "call-1",
+            started,
+        );
+        assert_eq!(
+            decision,
+            ScriptedDecision::RetryAfter(contention_backoff(&parsed, 1))
         );
     }
 
@@ -4243,13 +4312,19 @@ mod tests {
         );
 
         // Round 1: the write result is a structured error; the same step is
-        // re-opened with a fresh call id, `completed` does not advance, and
-        // the stale id leaves the index.
+        // re-opened with a fresh call id once its backoff has passed,
+        // `completed` does not advance, and the stale id leaves the index.
         let messages = vec![
             tool_call_message("call-0", &spec),
             tool_result_message("call-0", error_obs),
         ];
-        let (decision, _) = driver.decide(&json!({ "messages": messages }), &available, "call-1");
+        let request = json!({ "messages": messages });
+        let failed_at = std::time::Instant::now();
+        let (decision, _) = driver.decide_at(&request, &available, "call-1", failed_at);
+        let ScriptedDecision::RetryAfter(backoff) = decision else {
+            panic!("expected a backoff before the retry, got {decision:?}");
+        };
+        let (decision, _) = driver.decide_at(&request, &available, "call-1", failed_at + backoff);
         let ScriptedDecision::ToolCalls(calls) = decision else {
             panic!("expected the retried write call, got {decision:?}");
         };
