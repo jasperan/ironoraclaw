@@ -397,7 +397,7 @@ terminated through its graceful shutdown path. The Code Coverage workflow
 clears profiles emitted by the instrumented prebuild before starting pytest,
 then fails if the E2E run produces no new profiles. It uploads its branch-aware
 LCOV as the `reborn-shipping-binary-e2e-coverage` artifact before sending it to
-Codecov.
+Codecov. Only `nearai/ironclaw` uploads to Codecov; forks keep the artifact.
 
 ```bash
 cd tests/e2e
