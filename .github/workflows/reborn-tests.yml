@@ -456,6 +456,7 @@ jobs:
           cargo_package_args=()
           cargo_feature_args=()
           incremental_env=()
+          coverage_test_args=()
           if ! jq -e --argjson packages "${BUCKET_PACKAGES}" '
             type == "array" and length == (unique | length) and
             all(.[]; . as $package | $packages | index($package) != null)
@@ -487,6 +488,9 @@ jobs:
             fi
             if [[ "$package" == "ironclaw_composition" ]]; then
               incremental_env=(env CARGO_INCREMENTAL=0)
+              # The instrumented runtime tests exhaust the runner's memory at
+              # one thread per core, and spawning a shell then fails (ENOMEM).
+              coverage_test_args=(--test-threads 2)
             fi
           done < <(printf '%s\n' "${BUCKET_PACKAGES}" | jq -r '.[]')
 
@@ -497,7 +501,7 @@ jobs:
               "${incremental_env[@]}" cargo llvm-cov --branch --skip-functions \
                 "${package_args[@]}" "${feature_args[@]}" --all-targets \
                 --lcov --output-path "bucket-${BUCKET_NAME}.lcov" \
-                test --ignore-rust-version -- --nocapture
+                test --ignore-rust-version -- --nocapture "${coverage_test_args[@]}"
             echo "::endgroup::"
           else
             echo "::group::cargo test affected bucket ${BUCKET_NAME}"
