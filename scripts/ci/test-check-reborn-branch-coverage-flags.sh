@@ -61,7 +61,7 @@ printf '▶ checked-in branch exports\n'
 run_case "${checker}"
 assert_rc "all branch LCOV exports use the crash-safe shape" 0
 assert_contains "the discovered export count is explicit" \
-  "4 exports, 4 LLVM 21.1.3 toolchains, 4 compatibility envelopes"
+  "4 exports, 4 pinned LLVM 23 toolchains"
 
 printf '▶ missing --skip-functions sabotage\n'
 seed_fixtures
@@ -76,14 +76,14 @@ assert_contains "the failure names the required flag" "--skip-functions"
 
 printf '▶ unsafe toolchain sabotage\n'
 seed_fixtures
-sed -i.bak 's/nightly-2025-11-01/nightly-2026-07-29/' \
+sed -i.bak 's/nightly-2026-11-24/nightly-2025-12-01/' \
   "${tmp_root}/.github/workflows/coverage.yml"
 run_case "${checker}" \
   "${tmp_root}/.github/workflows/coverage.yml" \
   "${tmp_root}/.github/workflows/reborn-tests.yml" \
   "${tmp_root}/scripts/ci/reborn-coverage-lane-run.sh"
 assert_rc "selecting a regressed LLVM toolchain fails" 1
-assert_contains "the failure names the safe LLVM release" "LLVM 21.1.3"
+assert_contains "the failure names the safe LLVM release" "LLVM 23"
 
 printf '▶ missing MSRV override sabotage\n'
 seed_fixtures
@@ -108,28 +108,6 @@ run_case "${checker}" \
 assert_rc "moving the MSRV override before test fails" 1
 assert_contains "misplaced override names the required ordering" \
   "must pass --ignore-rust-version after the test subcommand"
-
-printf '▶ missing compatibility envelope sabotage\n'
-seed_fixtures
-sed -i.bak '/RUSTC_BOOTSTRAP/d' \
-  "${tmp_root}/.github/workflows/coverage.yml"
-run_case "${checker}" \
-  "${tmp_root}/.github/workflows/coverage.yml" \
-  "${tmp_root}/.github/workflows/reborn-tests.yml" \
-  "${tmp_root}/scripts/ci/reborn-coverage-lane-run.sh"
-assert_rc "removing coverage-only bootstrap fails" 1
-assert_contains "the missing bootstrap is explicit" "RUSTC_BOOTSTRAP"
-
-seed_fixtures
-sed -i.bak 's/,slice_as_array//' \
-  "${tmp_root}/.github/workflows/reborn-tests.yml"
-run_case "${checker}" \
-  "${tmp_root}/.github/workflows/coverage.yml" \
-  "${tmp_root}/.github/workflows/reborn-tests.yml" \
-  "${tmp_root}/scripts/ci/reborn-coverage-lane-run.sh"
-assert_rc "changing the compatibility feature set fails" 1
-assert_contains "the exact feature count failure is pinned" \
-  "expected 4 exact coverage compatibility feature sets, found 2"
 
 printf '▶ build-profile contamination sabotage\n'
 seed_fixtures

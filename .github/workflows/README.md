@@ -28,7 +28,7 @@ replay, which build the same complete integration-test closure, save it;
 every other job restores. `reborn-direct` is the lanes that run
 cargo against the host Cargo home (the sandbox Docker tests, which save it,
 and the merge-queue mutation gate, which restores it). The instrumented
-coverage lanes on `main` keep their separate `-cov-llvm21` lineages.
+coverage lanes on `main` keep their separate `-cov-llvm23` lineages.
 
 ## The invariant
 

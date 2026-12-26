@@ -377,19 +377,19 @@ disappearing from the denominator. Added lines in renamed production files
 remain in scope.
 
 Branch LCOV exports use `--skip-functions` because changed-code gates consume
-line and branch records only. They pin `nightly-2025-11-01` (LLVM 21.1.3):
-newer bundled LLVM versions have a confirmed
-[`getInstantiationGroups` branch-mapping crash](https://github.com/rust-lang/rust/issues/157358)
-for async generic Rust code. The coverage-only compiler therefore passes
-`--ignore-rust-version` and bootstraps only the three library features used by
-current dependencies that stabilized after Rust 1.93: `array_windows`,
-`debug_closure_helpers`, and `slice_as_array`. Normal build, clippy, and test
-jobs remain the authoritative current-MSRV checks. Dedicated cache keys
-prevent mixing objects from the two compilers. The branch-export self-test
-fails if the safe toolchain, exact compatibility envelope, MSRV override, or
-record filter is removed, if discovery is empty, or if an expected
-workflow/script path goes stale. The blocking workflow also runs the changed
-coverage and LCOV-merge sabotage suites before accepting the real report.
+line and branch records only. They pin `nightly-2026-11-24` (LLVM 23): with
+`async-trait` 0.1.89 or later, rustc emits function records that have a branch
+region and no code region
+([rust-lang/rust#157358](https://github.com/rust-lang/rust/issues/157358)).
+LLVM 21 and 22 crash while loading such a record. LLVM 23 loads it, but its
+LCOV exporter still crashes on it unless `--skip-functions` omits function
+records. Normal build, clippy, and test jobs remain the authoritative MSRV
+checks, so the coverage build passes `--ignore-rust-version`. Dedicated cache
+keys prevent mixing objects from the two compilers. The branch-export self-test
+fails if the pinned toolchain, MSRV override, or record filter is removed, if
+discovery is empty, or if an expected workflow/script path goes stale. The
+blocking workflow also runs the changed coverage and LCOV-merge sabotage suites
+before accepting the real report.
 
 The standalone shipping `ironclaw` binary is separately built under
 `cargo llvm-cov`, driven by the production-composed Python E2E manifest, and

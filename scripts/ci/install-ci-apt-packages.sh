@@ -80,7 +80,9 @@ apt_get_with_retry() {
     if [ "${status}" -eq 0 ]; then
       return 0
     fi
-    if [ "${status}" -eq 124 ]; then
+    # 124: stopped by SIGINT. 137: needed the --kill-after SIGKILL, which is
+    # also how a plain hang ends where `timeout` signals only its direct child.
+    if [ "${status}" -eq 124 ] || [ "${status}" -eq 137 ]; then
       echo "${label} timed out after ${timeout_spec} (attempt ${attempt}/${APT_ATTEMPTS})" >&2
     else
       echo "${label} failed with exit ${status} (attempt ${attempt}/${APT_ATTEMPTS})" >&2

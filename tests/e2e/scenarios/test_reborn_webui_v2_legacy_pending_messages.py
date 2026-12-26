@@ -226,7 +226,7 @@ async def test_reborn_legacy_empty_landing_hidden_when_message_pending(
     try:
         page = harness["page"]
         await expect(
-            page.get_by_text("Hello, what do you need help with?")
+            page.get_by_text("How can I help you today?")
         ).to_be_visible(timeout=5000)
 
         composer = page.locator(SEL_V2["chat_composer"])
@@ -239,7 +239,7 @@ async def test_reborn_legacy_empty_landing_hidden_when_message_pending(
             )
         ).to_have_count(1, timeout=5000)
         await expect(
-            page.get_by_text("Hello, what do you need help with?")
+            page.get_by_text("How can I help you today?")
         ).to_have_count(0)
         assert harness["send_requests"][0]["content"] == "Welcome card suppression test"
     finally:
@@ -450,7 +450,7 @@ async def test_reborn_legacy_pending_attachment_message_survives_thread_reload(
     try:
         page = harness["page"]
         await expect(
-            page.get_by_text("Hello, what do you need help with?")
+            page.get_by_text("How can I help you today?")
         ).to_be_visible(timeout=15000)
         async with page.expect_file_chooser() as chooser_info:
             await page.get_by_label("Attach files").click()

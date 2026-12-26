@@ -1088,14 +1088,15 @@ fn tool_component(wat_src: &str) -> Vec<u8> {
         .select_world(&[package], Some("sandboxed-tool"))
         .expect("sandboxed-tool world must exist");
 
-    embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8)
+    embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8, false)
         .expect("component metadata must embed");
 
-    let mut encoder = ComponentEncoder::default()
+    ComponentEncoder::default()
         .module(&module)
         .expect("fixture module must decode")
-        .validate(true);
-    encoder.encode().expect("component must encode")
+        .validate(true)
+        .encode()
+        .expect("component must encode")
 }
 
 const UNSUPPORTED_IMPORT_MODULE_WAT: &str = r#"

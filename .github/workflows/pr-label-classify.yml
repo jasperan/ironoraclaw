@@ -1,7 +1,10 @@
 name: "PR: Classify (Size, Risk, Contributor)"
 
 on:
-  pull_request_target:
+  # GitHub blocks `pull_request_target` by default in public repositories.
+  # `pull_request` only gets a write token for same-repository, non-Dependabot
+  # PRs, so the job skips the rest.
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -15,6 +18,9 @@ concurrency:
 
 jobs:
   classify:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

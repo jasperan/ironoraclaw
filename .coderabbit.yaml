@@ -146,7 +146,7 @@ reviews:
         external services as untrusted.
     - path: ".github/workflows/**"
       instructions: |
-        GitHub Actions hygiene. Privileged triggers exist (pull_request_target in
+        GitHub Actions hygiene. Write-token triggers exist (same-repo pull_request in
         pr-label-*.yml; issue_comment dispatchers in claude-review.yml and nearai-bench.yml):
         flag privileged workflows that check out or execute PR-controlled code,
         `permissions:` expansions, unpinned third-party actions (pin full SHAs), and

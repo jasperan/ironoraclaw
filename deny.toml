@@ -5,7 +5,7 @@ ignore = [
     # Pre-existing advisories — tracked for upgrade in separate PRs
     # tokio-tar PAX header parsing — sandbox containers only
     "RUSTSEC-2025-0111",
-    # rustls-webpki advisories — 0.102.8 remains pinned by a libsql 0.9.30 transitive dep
+    # rustls-webpki advisories — 0.102.8 remains pinned by a libsql 0.10.0 transitive dep
     # (via rustls 0.22 → hyper-rustls 0.25); keep ignored until that pin is gone.
     # RUSTSEC-2026-0104: panic on empty `onlySomeReasons` BIT STRING during CRL parsing.
     # We do not use CRLs, and the advisory explicitly notes apps that don't parse CRLs
@@ -14,8 +14,17 @@ ignore = [
     "RUSTSEC-2026-0098",
     "RUSTSEC-2026-0099",
     "RUSTSEC-2026-0104",
+    # Same libsql -> hyper-rustls 0.25 pin: rustls 0.22.4 and rustls-webpki
+    # 0.102.8 have no patched release on their lines. Every other user of these
+    # crates resolves to a patched rustls 0.23 / rustls-webpki 0.103 in
+    # Cargo.lock. 0346: we never Debug-format client session values. 0349: the
+    # legacy line has no post-quantum key exchange to downgrade from. 0382:
+    # affects only libSQL remote-replica TLS, which is opt-in.
+    "RUSTSEC-2026-0346",
+    "RUSTSEC-2026-0349",
+    "RUSTSEC-2026-0382",
     # h2 unbounded empty DATA frames — h2 0.4 is patched in Cargo.lock, but
-    # libsql 0.9.30 still pins tonic/hyper to h2 0.3.27. The advisory provides
+    # libsql 0.10.0 still pins tonic/hyper to h2 0.3.27. The advisory provides
     # no patched 0.3.x release, so keep the legacy line ignored until libsql's
     # transport stack can move to h2 >=0.4.16.
     "RUSTSEC-2026-0258",
@@ -23,6 +32,11 @@ ignore = [
     # throwaway local OIDC JWT fixtures; no production network-observable
     # private-key operation is exposed by this dependency.
     "RUSTSEC-2023-0071",
+    # chrono / chrono-tz are unmaintained with no safe upgrade. They are the
+    # workspace-wide timestamp types, so replacing them is its own migration;
+    # neither advisory reports a vulnerability.
+    "RUSTSEC-2026-0543",
+    "RUSTSEC-2026-0555",
 ]
 
 [licenses]

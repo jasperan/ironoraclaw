@@ -1369,7 +1369,11 @@ def _missing_explicit_skills(messages: list[dict]) -> list[str]:
     missing = []
     seen = set()
     content = _typed_user_content_for_skill_detection(messages)
-    for match in re.finditer(r'(^|[\s"\(])/(?P<name>[A-Za-z0-9._-]+)', content):
+    # The lookahead keeps absolute paths such as an attachment's
+    # `/workspace/...` location from reading as a `/workspace` slash command.
+    for match in re.finditer(
+        r'(^|[\s"\(])/(?P<name>[A-Za-z0-9._-]+)(?![A-Za-z0-9._/-])', content
+    ):
         name = match.group("name").lower()
         if name in active or name in seen:
             continue

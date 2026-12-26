@@ -64,7 +64,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Python for release smoke
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -75,7 +75,7 @@ jobs:
 
       # The CLI embeds the WebChat v2 frontend during compilation, which requires Node/pnpm.
       - name: Install Node.js for the embedded WebUI
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v4
         with:
           node-version: "22"
 
@@ -96,7 +96,7 @@ jobs:
           echo "$CC_ENV" >> "$GITHUB_ENV"
 
       - name: Restore Rust cache
-        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           key: reborn-release-${{ matrix.target }}
           cache-on-failure: true
@@ -155,7 +155,7 @@ jobs:
       # existing release host's artifacts-* download pattern from publishing them.
       - id: upload
         name: Upload compile evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reborn-compile-${{ matrix.target }}
           path: "target/${{ matrix.target }}/dist/${{ matrix.binary }}"

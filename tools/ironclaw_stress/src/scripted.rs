@@ -86,12 +86,12 @@
 //! Final verdicts remove the session; the driver evicts the oldest session
 //! when its capacity is exceeded, so the map stays bounded.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Prefix of every scripted driver marker in a user message.
 pub(crate) const MARKER_PREFIX: &str = "ironclaw-stress-tool";
@@ -401,6 +401,16 @@ pub(crate) enum StepKind {
     MemorySearch,
 }
 
+/// Capability that pages through a tool result the host kept behind a
+/// reference instead of inlining.
+const RESULT_READ_CAPABILITY_ID: &str = "builtin.result_read";
+/// `result_read`'s largest page.
+const RESULT_READ_MAX_BYTES: usize = 24 * 1024;
+/// Follow-up page reads allowed for one checkpoint. A memory read needs one
+/// (its `content` string); a memory search needs one per nesting level plus
+/// one per result.
+const MAX_CHECKPOINT_PAGE_READS: usize = 16;
+
 /// A parsed scripted operation marker. The full identity (script key, user,
 /// op, size) doubles as the session key of the stateful
 /// [`ScriptedDriver`], so concurrent operations never share state.
@@ -572,6 +582,12 @@ pub(crate) fn message_text(message: &Value) -> Option<String> {
             let mut text = String::new();
             for part in parts {
                 if let Some(part_text) = part.get("text").and_then(Value::as_str) {
+                    // Parts are separate blocks. Joined directly, a host
+                    // reminder folded in after the driver marker would fuse
+                    // with the marker's trailing size token.
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
                     text.push_str(part_text);
                 }
             }
@@ -579,6 +595,13 @@ pub(crate) fn message_text(message: &Value) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// Whether `text` is one complete host-reminder frame. The delimiters match
+/// `REMINDER_OPEN`/`REMINDER_CLOSE` in `ironclaw_llm`'s `provider.rs`.
+fn is_host_reminder(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with("<system-reminder>") && text.ends_with("</system-reminder>")
 }
 
 /// Messages of a conversation split into user messages, tool results, and
@@ -601,6 +624,11 @@ impl Conversation {
                 continue;
             };
             match role {
+                // Host context (runtime clock, loop nudges, recalled memory)
+                // arrives as its own framed user message, often right after
+                // a tool result. It is not a user turn, so it must not hide
+                // that the newest conversational message is the tool result.
+                "user" if is_host_reminder(&text) => {}
                 "user" => conversation.user_messages.push((index, text)),
                 "tool" => conversation.tool_results.push((index, text)),
                 "assistant" => conversation.assistant_messages.push((index, text)),
@@ -755,6 +783,17 @@ pub(crate) struct ScriptedSession {
     /// Digested evidence of each checkpoint step (read/search), in
     /// checkpoint order, recorded when the result arrives.
     pub(crate) checkpoint_verdicts: Vec<Verdict>,
+    /// Text returned so far for the checkpoint in progress: its own result
+    /// plus every `result_read` page followed from it.
+    pub(crate) checkpoint_text: String,
+    /// `result_read` arguments still to be issued for the checkpoint in
+    /// progress, in discovery order.
+    pub(crate) pending_page_reads: VecDeque<Value>,
+    /// Page reads discovered for the checkpoint in progress, bounded by
+    /// [`MAX_CHECKPOINT_PAGE_READS`].
+    pub(crate) page_reads: usize,
+    /// A page read was emitted and its result has not arrived yet.
+    pub(crate) page_read_in_flight: bool,
     /// Any aligned tool result (write, append, or checkpoint) was a
     /// structured error observation whose write/append step failed — a
     /// non-retryable constraint (`forbidden`, `requires_changed_input`,
@@ -798,6 +837,10 @@ impl ScriptedSession {
             completed: 0,
             last_call_id: None,
             checkpoint_verdicts: Vec::new(),
+            checkpoint_text: String::new(),
+            pending_page_reads: VecDeque::new(),
+            page_reads: 0,
+            page_read_in_flight: false,
             structured_error: false,
             write_attempts: 0,
             write_retry_pending: false,
@@ -1094,7 +1137,9 @@ fn advance_session(
     if session.completed >= session.emitted {
         return;
     }
-    if session.write_retry_pending {
+    if session.write_retry_pending
+        || (!session.pending_page_reads.is_empty() && !session.page_read_in_flight)
+    {
         // The last result was already consumed. Requests emitted while a
         // delayed retry is waiting carry that same result and must not count
         // it as another failed attempt.
@@ -1175,9 +1220,32 @@ fn record_step_result(session: &mut ScriptedSession, result_text: &str, now: Ins
             // Checkpoint errors are not retried: the failed read/search
             // cannot confirm durable state, and the hard failure is
             // immediate.
-            session
-                .checkpoint_verdicts
-                .push(classify_checkpoint(&session.op, result_text));
+            session.page_read_in_flight = false;
+            if is_structured_error_result(result_text) {
+                session.checkpoint_verdicts.push(Verdict::Failure);
+            } else {
+                // The host inlines a small object's scalars and leaves long
+                // strings and nested values behind the result reference, so
+                // the evidence usually takes further `result_read` pages.
+                session.checkpoint_text.push_str(result_text);
+                session.checkpoint_text.push('\n');
+                for read in omitted_page_reads(result_text) {
+                    if session.page_reads == MAX_CHECKPOINT_PAGE_READS {
+                        break;
+                    }
+                    session.page_reads += 1;
+                    session.pending_page_reads.push_back(read);
+                }
+                if !session.pending_page_reads.is_empty() {
+                    return;
+                }
+                session
+                    .checkpoint_verdicts
+                    .push(classify_checkpoint(&session.op, &session.checkpoint_text));
+            }
+            session.checkpoint_text.clear();
+            session.pending_page_reads.clear();
+            session.page_reads = 0;
             session.completed += 1;
         }
         StepKind::WriteFile | StepKind::MemoryWrite { .. } => {
@@ -1215,6 +1283,40 @@ fn record_step_result(session: &mut ScriptedSession, result_text: &str, now: Ins
             session.completed += 1;
         }
     }
+}
+
+/// `result_read` arguments for every value a JSON page view in `text` left
+/// out. `text` is a tool observation whose `detail.preview` is the page.
+fn omitted_page_reads(text: &str) -> Vec<Value> {
+    let Some(page) = serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|observation| {
+            observation
+                .pointer("/detail/preview")
+                .and_then(Value::as_str)
+                .and_then(|preview| serde_json::from_str::<Value>(preview).ok())
+        })
+    else {
+        return Vec::new();
+    };
+    let (Some(result_ref), Some(omitted)) = (
+        page.get("result_ref").and_then(Value::as_str),
+        page.get("omitted").and_then(Value::as_array),
+    ) else {
+        return Vec::new();
+    };
+    omitted
+        .iter()
+        .filter_map(|entry| entry.get("json_pointer").and_then(Value::as_str))
+        .map(|json_pointer| {
+            json!({
+                "result_ref": result_ref,
+                "json_pointer": json_pointer,
+                "offset": 0,
+                "max_bytes": RESULT_READ_MAX_BYTES,
+            })
+        })
+        .collect()
 }
 
 /// Decide the response for a session whose request has already been
@@ -1258,6 +1360,28 @@ fn respond_for_session(
         // The tool vanished between the failed attempt and its retry: keep
         // the retry pending (a later request may see it advertised again)
         // and fall through to the undisclosed accounting.
+        session.undisclosed_turns += 1;
+        if session.undisclosed_turns >= UNDISCLOSED_ATTEMPTS {
+            return ScriptedDecision::FinalText(result_text(&session.op, Verdict::Undisclosed));
+        }
+        return ScriptedDecision::Placeholder;
+    }
+    if !session.page_read_in_flight
+        && let Some(arguments) = session.pending_page_reads.front()
+    {
+        // The step stays open (`completed` unchanged) until its pages are in.
+        if let Some(wire_name) = resolve_wire_name(available_tool_names, RESULT_READ_CAPABILITY_ID)
+        {
+            let arguments = arguments.clone();
+            session.pending_page_reads.pop_front();
+            session.page_read_in_flight = true;
+            session.last_call_id = Some(next_call_id.to_string());
+            session.undisclosed_turns = 0;
+            return ScriptedDecision::ToolCalls(vec![ToolCallSpec {
+                wire_name,
+                arguments,
+            }]);
+        }
         session.undisclosed_turns += 1;
         if session.undisclosed_turns >= UNDISCLOSED_ATTEMPTS {
             return ScriptedDecision::FinalText(result_text(&session.op, Verdict::Undisclosed));
@@ -1781,6 +1905,113 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn marker_survives_a_host_reminder_part_in_the_same_user_message() {
+        let expected = op(ScriptKey::MemoryRoundtrip, "u0", "0", 4096);
+        let messages = [json!({
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": marker_message(
+                        expected.key,
+                        &expected.user,
+                        &expected.op,
+                        expected.size_bytes,
+                    ),
+                },
+                {"type": "text", "text": "<system-reminder>loop start</system-reminder>"},
+            ],
+        })];
+
+        let (_, parsed) = decide_with_op(&messages, &HashSet::new());
+
+        assert_eq!(parsed, Some(expected));
+    }
+
+    /// A tool observation whose preview is a JSON page over `content`, with
+    /// the values at `omitted` left behind the result reference.
+    fn json_page_result(content: Value, omitted: &[&str]) -> Value {
+        let page = json!({
+            "view": "ironclaw.json_page.v1",
+            "result_ref": "result:r",
+            "content": content,
+            "omitted": omitted
+                .iter()
+                .map(|pointer| json!({"json_pointer": pointer}))
+                .collect::<Vec<_>>(),
+        });
+        let observation = json!({
+            "status": "success",
+            "detail": {"kind": "result_reference", "preview": page.to_string()},
+        });
+        tool_result(&observation.to_string())
+    }
+
+    #[test]
+    fn checkpoint_follows_every_omitted_page_before_its_verdict() {
+        let parsed = op(ScriptKey::MemoryRoundtrip, "u0", "0", 4096);
+        let own = parsed.readback_token();
+        let tools: HashSet<String> = [
+            "ironclaw__memory__write",
+            "ironclaw__memory__read",
+            "builtin__result_read",
+        ]
+        .map(str::to_string)
+        .into();
+        // Results arrive in order: write, read (two values omitted), then one
+        // page each. Only the first page carries this operation's token; the
+        // second exposes another user's, which must not be skipped.
+        let results = [
+            tool_result("written"),
+            json_page_result(json!({"path": "p"}), &["/content", "/other"]),
+            json_page_result(json!(own), &[]),
+            json_page_result(json!("IRONCLAW_STRESS_READBACK_u9__0"), &[]),
+        ];
+        let mut driver = ScriptedDriver::new(4);
+        let mut messages = vec![user(&marker_message(
+            parsed.key,
+            &parsed.user,
+            &parsed.op,
+            parsed.size_bytes,
+        ))];
+        let mut pointers = Vec::new();
+        for (index, result) in results.into_iter().enumerate() {
+            let request = json!({"messages": messages});
+            let (decision, _) = driver.decide(&request, &tools, &format!("call-{index}"));
+            let ScriptedDecision::ToolCalls(calls) = decision else {
+                panic!("expected a tool call before result {index}, got {decision:?}");
+            };
+            if calls[0].wire_name == "builtin__result_read" {
+                pointers.push(calls[0].arguments["json_pointer"].clone());
+            }
+            messages.push(result);
+        }
+
+        let (decision, _) = driver.decide(&json!({"messages": messages}), &tools, "call-end");
+
+        assert_eq!(pointers, [json!("/content"), json!("/other")]);
+        assert_eq!(
+            decision,
+            ScriptedDecision::FinalText(result_text(&parsed, Verdict::Leak))
+        );
+    }
+
+    #[test]
+    fn host_reminder_after_a_tool_result_does_not_stall_the_plan() {
+        let messages = [
+            user("ironclaw-stress-tool memory_roundtrip u0__0 4096"),
+            assistant("calling"),
+            tool_result("written"),
+            user("<system-reminder>\nrecalled memory\n</system-reminder>"),
+        ];
+
+        let conversation = Conversation::from_messages(&messages);
+
+        assert!(newest_message_is_tool_result(&conversation));
+        assert_eq!(conversation.user_messages.len(), 1);
     }
 
     #[test]
@@ -3139,12 +3370,12 @@ mod tests {
             "role": "user",
             "content": [
                 {"type": "text", "text": "ironclaw-stress-tool memory_roundtrip u0__1 4096"},
-                {"type": "text", "text": " more"}
+                {"type": "text", "text": "more"}
             ]
         });
         assert_eq!(
             message_text(&parts).unwrap(),
-            "ironclaw-stress-tool memory_roundtrip u0__1 4096 more"
+            "ironclaw-stress-tool memory_roundtrip u0__1 4096\nmore"
         );
         assert_eq!(message_text(&json!({"role": "user"})), None);
     }

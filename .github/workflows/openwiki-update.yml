@@ -37,6 +37,8 @@ permissions:
 
 jobs:
   update:
+    # Needs the upstream release-manager app and Anthropic secrets.
+    if: github.event_name != 'schedule' || github.repository == 'nearai/ironclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -54,7 +56,7 @@ jobs:
           persist-credentials: true
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
 

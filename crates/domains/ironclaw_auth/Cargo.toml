@@ -25,7 +25,7 @@ test-support = []
 async-trait = "0.1"
 base64 = "0.23"
 chrono = { version = "0.4", features = ["serde"] }
-deadpool-postgres = "0.14"
+deadpool-postgres = "0.15"
 futures = "0.3"
 hex = "0.4.3"
 ironclaw_common = { path = "../../contracts/ironclaw_common", version = "0.4.2" }

@@ -24,7 +24,7 @@ inputs:
       Toolchain spec passed through to dtolnay/rust-toolchain. Defaults to
       the same version pinned in rust-toolchain.toml — bump both together;
       scripts/ci/ws12_workflow_contracts.py fails the build if they drift.
-      Pass an explicit value (e.g. nightly-2025-11-01) for a lane that
+      Pass an explicit value (e.g. nightly-2026-11-24) for a lane that
       intentionally does not track the pinned stable toolchain.
     required: false
     default: "1.98.0"
@@ -46,8 +46,7 @@ inputs:
     default: "false"
   extra_rustflags:
     description: >-
-      Extra RUSTFLAGS this job needs (e.g. the nightly `-Zcrate-attr=...`
-      the coverage and crate-bucket lanes compile with). Pass them HERE, not
+      Extra RUSTFLAGS this job needs. Pass them HERE, not
       as a job-level `env: RUSTFLAGS:` — a job-level env key is re-applied
       to every step and therefore shadows what this action writes to
       $GITHUB_ENV, silently dropping the mold linker flags. Routing them
