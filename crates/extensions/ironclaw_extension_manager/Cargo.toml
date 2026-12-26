@@ -61,7 +61,7 @@ ironclaw_secrets = { path = "../../substrates/ironclaw_secrets" }
 ironclaw_skills = { path = "../../domains/ironclaw_skills" }
 ironclaw_triggers = { path = "../../domains/ironclaw_triggers", optional = true }
 ironclaw_trust = { path = "../../kernel/ironclaw_trust", optional = true }
-ed25519-dalek = "2.2.0"
+ed25519-dalek = "3.0.0"
 hex = "0.4.3"
 hmac = "0.13"
 percent-encoding = "2"

@@ -846,21 +846,21 @@ fn rig_reasoning_to_iron(reasoning: &rig_core::message::Reasoning) -> Option<Iro
     let content = reasoning
         .content
         .iter()
-        .filter_map(|detail| match detail {
+        .map(|detail| match detail {
             rig_core::message::ReasoningContent::Text { text, signature } => {
-                Some(IronReasoningDetail::Text {
+                IronReasoningDetail::Text {
                     text: text.clone(),
                     signature: signature.clone(),
-                })
+                }
             }
             rig_core::message::ReasoningContent::Encrypted(text) => {
-                Some(IronReasoningDetail::Encrypted(text.clone()))
+                IronReasoningDetail::Encrypted(text.clone())
             }
             rig_core::message::ReasoningContent::Redacted { data } => {
-                Some(IronReasoningDetail::Redacted { data: data.clone() })
+                IronReasoningDetail::Redacted { data: data.clone() }
             }
             rig_core::message::ReasoningContent::Summary(text) => {
-                Some(IronReasoningDetail::Summary(text.clone()))
+                IronReasoningDetail::Summary(text.clone())
             }
         })
         .collect::<Vec<_>>();
@@ -923,7 +923,7 @@ fn extract_response(
                 if reasoning_id.is_none() {
                     reasoning_id = r.id.clone();
                 }
-                if let Some(details) = rig_reasoning_to_iron(&r) {
+                if let Some(details) = rig_reasoning_to_iron(r) {
                     if let Some(display_text) = details.display_text() {
                         reasoning_parts.push(display_text);
                     }
@@ -3937,7 +3937,7 @@ mod tests {
         match &history[0] {
             RigMessage::Assistant { content, .. } => {
                 // Should have both text and tool call
-                assert!(content.iter().count() >= 2);
+                assert!(content.len() >= 2);
                 for item in content.iter() {
                     if let AssistantContent::ToolCall(tc) = item {
                         assert_eq!(tc.id.as_str(), "Xt7mK9pQ2");

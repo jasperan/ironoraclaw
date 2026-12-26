@@ -804,7 +804,7 @@ mod postgres_backed {
             root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         }
         let config = rustls::ClientConfig::builder_with_provider(
-            rustls::crypto::ring::default_provider().into(),
+            rustls::crypto::aws_lc_rs::default_provider().into(),
         )
         .with_safe_default_protocol_versions()
         .map_err(|source| RebornEventStoreError::backend("postgres", "configure rustls", source))?
