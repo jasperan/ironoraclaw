@@ -676,18 +676,27 @@ async def test_reborn_v2_cancel_and_gate_control_routes_served(reborn_v2_server)
             assert cancel_body["error"] == "invalid_request"
             assert cancel_body.get("retryable") is False
 
-        missing_gate = await client.post(
-            f"{reborn_v2_server}/api/webchat/v2/threads/{thread_id}/runs/{run_id}"
-            "/gates/not-a-gate/resolve",
-            json={
-                "client_action_id": client_action_id(),
-                "thread_id": "body-thread-must-not-win",
-                "run_id": "body-run-must-not-win",
-                "gate_ref": "body-gate-must-not-win",
-                "resolution": "approved",
-            },
-            timeout=15,
-        )
+        # Until a worker picks the run up, resolving any gate replays the queued
+        # state without resuming anything. Wait that out, then expect a refusal.
+        deadline = asyncio.get_running_loop().time() + 15
+        while True:
+            missing_gate = await client.post(
+                f"{reborn_v2_server}/api/webchat/v2/threads/{thread_id}/runs/{run_id}"
+                "/gates/not-a-gate/resolve",
+                json={
+                    "client_action_id": client_action_id(),
+                    "thread_id": "body-thread-must-not-win",
+                    "run_id": "body-run-must-not-win",
+                    "gate_ref": "body-gate-must-not-win",
+                    "resolution": "approved",
+                },
+                timeout=15,
+            )
+            if missing_gate.status_code != 200:
+                break
+            assert missing_gate.json()["status"] == "Queued", missing_gate.text
+            assert asyncio.get_running_loop().time() < deadline, missing_gate.text
+            await asyncio.sleep(0.1)
         assert missing_gate.status_code in {400, 404, 409}
 
     async with httpx.AsyncClient() as anonymous:
