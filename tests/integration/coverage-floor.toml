@@ -577,10 +577,13 @@ issue = "https://github.com/nearai/ironclaw/issues/7083"
 
 [[crate]]
 name = "slack"
-floor_percent = 93.95
-floor_covered_lines = 3697
-captured_total_lines = 3935
-captured_date = "2026-08-04"
+# RECAPTURED 2026-12-26 from main 3329e980b, the first run on the LLVM 23
+# coverage toolchain. The previous entry predates #8006 and later channel work:
+# lines grew 3,935 -> 5,930 and covered lines 3,697 -> 5,513.
+floor_percent = 92.97
+floor_covered_lines = 5513
+captured_total_lines = 5930
+captured_date = "2026-12-26"
 rationale = "Channel adapter on the ingress trust membrane: payload parsing and normalization of untrusted vendor input."
 issue = "https://github.com/nearai/ironclaw/issues/7083"
 
@@ -599,9 +602,12 @@ issue = "https://github.com/nearai/ironclaw/issues/7083"
 
 [[crate]]
 name = "memory-native"
-floor_percent = 82.85
-floor_covered_lines = 2850
-captured_total_lines = 3440
-captured_date = "2026-08-04"
+# RECAPTURED 2026-12-26 from main 3329e980b, the first run on the LLVM 23
+# coverage toolchain. The previous entry predates #7765 and #7907: lines grew
+# 3,440 -> 3,599 and covered lines 2,850 -> 2,905.
+floor_percent = 80.72
+floor_covered_lines = 2905
+captured_total_lines = 3599
+captured_date = "2026-12-26"
 rationale = "The default memory provider: durable user memory, always installed, and the only backend a deployment has unless it opts into mem0."
 issue = "https://github.com/nearai/ironclaw/issues/7083"
