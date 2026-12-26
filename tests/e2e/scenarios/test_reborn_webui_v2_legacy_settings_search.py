@@ -107,6 +107,12 @@ async def _open_mocked_settings_page(
                     "user_id": "reborn-v2-e2e-user",
                     "capabilities": {"operator_webui_config": True},
                     "features": {"reborn_projects": False},
+                    "attachments": {
+                        "accept": ["text/plain"],
+                        "max_count": 10,
+                        "max_file_bytes": 5 * 1024 * 1024,
+                        "max_total_bytes": 10 * 1024 * 1024,
+                    },
                 },
             )
             return
@@ -210,11 +216,20 @@ async def _open_mocked_settings_page(
             }
 
         if path == "/api/webchat/v2/llm/providers" and method == "GET":
+            active = llm_state.get("active")
+            active_id = active["provider_id"] if active else None
             await fulfill_json(
                 route,
                 {
-                    "providers": llm_state["providers"],
-                    "active": llm_state.get("active"),
+                    "providers": [
+                        {
+                            **provider,
+                            "active": provider["id"] == active_id,
+                            "can_list_models": True,
+                        }
+                        for provider in llm_state["providers"]
+                    ],
+                    "active": active,
                 },
             )
             return
@@ -325,7 +340,11 @@ def _provider_card(page, provider_id: str):
 
 
 async def _choose_select_menu_option(root, label: str, option: str) -> None:
-    trigger = root.get_by_role("button", name=label)
+    # A select-only menu's trigger is a combobox; a searchable one keeps a plain
+    # button and puts the combobox inside its popup.
+    trigger = root.get_by_role("combobox", name=label).or_(
+        root.get_by_role("button", name=label)
+    )
     await trigger.click()
     listbox = root.get_by_role("listbox")
     await expect(listbox).to_be_visible(timeout=5000)
@@ -604,7 +623,7 @@ async def test_reborn_legacy_settings_inference_add_test_and_activate_provider(
         dialog = page.get_by_role("dialog")
         await expect(dialog.get_by_role("heading", name="New provider")).to_be_visible()
 
-        await expect(dialog.get_by_role("combobox")).to_have_count(0)
+        await expect(dialog.locator("select")).to_have_count(0)
         await _choose_select_menu_option(dialog, "Adapter", "Anthropic")
         await _choose_select_menu_option(dialog, "Adapter", "OpenAI Compatible")
 

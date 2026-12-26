@@ -796,10 +796,12 @@ async def test_reborn_legacy_extensions_offline_attempts_catalog_requests(
                             "base_url": "https://api.openai.test/v1",
                             "default_model": "mock-model",
                             "builtin": True,
+                            "active": True,
                             "api_key_set": True,
                             "api_key_required": True,
                             "base_url_required": False,
                             "accepts_api_key": True,
+                            "can_list_models": True,
                         }
                     ],
                     "active": {"provider_id": "openai", "model": "mock-model"},
