@@ -4,7 +4,10 @@ run-name: ${{ inputs.trigger_context || github.workflow }}
 on:
   # Frequent scheduled runs cover Reborn WebUI v2 live QA.
   schedule:
-    # Every 3 hours. Only reborn-webui-v2-live-qa has this matching guard.
+    # Every 3 hours. Only reborn-webui-v2-live-qa has this matching guard, and
+    # only the canonical repository holds the live-provider secrets it needs;
+    # elsewhere the scheduled run skips. workflow_dispatch works in any
+    # repository that configures those secrets.
     - cron: "0 */3 * * *"
   workflow_dispatch:
     inputs:
@@ -615,7 +618,7 @@ jobs:
     if: >
       always() &&
       (
-        (github.event_name == 'schedule' && github.event.schedule == '0 */3 * * *') ||
+        (github.repository == 'nearai/ironclaw' && github.event_name == 'schedule' && github.event.schedule == '0 */3 * * *') ||
         (github.event_name == 'workflow_dispatch' && (inputs.lane == 'all' || inputs.lane == 'reborn-webui-v2-live-qa'))
       ) &&
       (inputs.target_ref == '' || needs.approve-reborn-webui-v2-pr-live-qa.result == 'success')
@@ -652,7 +655,7 @@ jobs:
     if: >
       always() &&
       (
-        (github.event_name == 'schedule' && github.event.schedule == '0 */3 * * *') ||
+        (github.repository == 'nearai/ironclaw' && github.event_name == 'schedule' && github.event.schedule == '0 */3 * * *') ||
         (
           github.event_name == 'workflow_dispatch' &&
           (inputs.lane == 'all' || inputs.lane == 'reborn-webui-v2-live-qa') &&
@@ -851,7 +854,7 @@ jobs:
       always() &&
       needs.prepare-reborn-webui-v2-live-qa.result == 'success' &&
       (
-        (github.event_name == 'schedule' && github.event.schedule == '0 */3 * * *') ||
+        (github.repository == 'nearai/ironclaw' && github.event_name == 'schedule' && github.event.schedule == '0 */3 * * *') ||
         (github.event_name == 'workflow_dispatch' && (inputs.lane == 'all' || inputs.lane == 'reborn-webui-v2-live-qa'))
       )
     runs-on: ubuntu-latest
@@ -1454,7 +1457,7 @@ jobs:
       - private-oauth
       - release-public-full
       - upgrade-canary
-    if: ${{ always() }}
+    if: ${{ always() && (github.event_name != 'schedule' || github.repository == 'nearai/ironclaw') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

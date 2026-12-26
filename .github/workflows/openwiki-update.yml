@@ -37,6 +37,8 @@ permissions:
 
 jobs:
   update:
+    # Needs the upstream release-manager app and Anthropic secrets.
+    if: github.event_name != 'schedule' || github.repository == 'nearai/ironclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

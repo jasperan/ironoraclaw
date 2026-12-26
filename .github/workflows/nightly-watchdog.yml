@@ -38,7 +38,10 @@ jobs:
           - Reborn Playwright
           - IronClaw Stress
     steps:
+      # Codebase Graph Refresh only runs in the canonical repository; its
+      # scheduled runs always conclude "skipped" anywhere else.
       - name: Check latest scheduled run and post failures to Slack
+        if: matrix.workflow != 'Codebase Graph Refresh' || github.repository == 'nearai/ironclaw'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
