@@ -58,6 +58,9 @@ case "\$APT_STUB_MODE" in
     hang_install)
         [ "\$subcommand" = install ] && sleep $STUB_HANG_SECONDS
         exit 0 ;;
+    killed_update)
+        [ "\$subcommand" = update ] && exit 137
+        exit 0 ;;
     flaky_update)
         if [ "\$subcommand" = update ]; then
             attempts=\$(grep -c "apt-get update" "\$APT_TEST_LOG")
@@ -161,6 +164,11 @@ time_installer hang_install
 expect_faster_than "install hang" "$STUB_HANG_SECONDS" "$elapsed"
 expect_status "install hang" 1
 expect_output_contains "install hang" "timed out"
+
+# A hang that ignores SIGINT ends in SIGKILL and must read as a timeout too.
+run_installer killed_update
+expect_status "killed update" 1
+expect_output_contains "killed update" "timed out"
 
 # --- Case 5: Microsoft sources are still stripped ----------------------------
 # Pins the pre-existing behaviour that the bounding must not regress.
