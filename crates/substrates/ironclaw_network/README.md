@@ -30,8 +30,9 @@ crate that needed even the policy types.
 - Types: `NetworkRequest`, `NetworkHttpRequest`/`NetworkHttpResponse`,
   `NetworkUsage`, `DEFAULT_RESPONSE_BODY_LIMIT` (`types`); `NetworkHttpError`
   (`error`).
-- Test seam: `RewriteNetworkTransport` (`test_rewrite`) — env-gated,
-  loopback-only host rewriting for E2E harnesses, compiled only under
+- Test seam: `RewriteNetworkTransport` and `RewriteNetworkResolver`
+  (`test_rewrite`) — env-gated, loopback-only host rewriting for E2E harnesses
+  (mapped hosts also skip DNS), compiled only under
   `debug_assertions` or the `test-support` feature; a release build refuses to
   activate it.
 

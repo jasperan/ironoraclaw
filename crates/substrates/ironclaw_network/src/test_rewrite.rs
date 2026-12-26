@@ -23,13 +23,16 @@
 //!   be redirected.
 //! - **Policy stays intact.** The rewrite happens at the *transport* layer,
 //!   AFTER `PolicyNetworkHttpEgress` authorized the vendor URL against the
-//!   network policy and resolved/screened its public IPs. Only the resolved
-//!   connection target changes; no allowlist, SSRF, or header check is
-//!   weakened.
+//!   network policy. No allowlist or header check is weakened, and unmapped
+//!   hosts keep the full DNS resolution and private-address screen.
+//! - **Hermetic mapped hosts.** [`RewriteNetworkResolver`] answers a mapped
+//!   host without DNS: its address is discarded by the rewrite anyway, and
+//!   the real answer varies by network (some CI regions resolve a vendor to a
+//!   private endpoint, which the screen then correctly denies).
 
 use std::{
     collections::BTreeMap,
-    net::SocketAddr,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{Arc, OnceLock},
 };
 
@@ -38,6 +41,7 @@ use async_trait::async_trait;
 use crate::{
     egress::{NetworkHttpTransport, PolicyNetworkHttpEgress},
     error::NetworkHttpError,
+    resolver::{NetworkResolver, SystemNetworkResolver},
     transport::ReqwestNetworkTransport,
     types::{NetworkHttpResponse, NetworkTransportRequest},
 };
@@ -168,9 +172,47 @@ impl<T> RewriteNetworkTransport<T> {
         })
     }
 
+    /// Resolver sharing this transport's map, so both agree on which hosts are
+    /// redirected.
+    fn resolver<R>(&self, inner: R) -> RewriteNetworkResolver<R> {
+        RewriteNetworkResolver {
+            inner,
+            map: self.map.clone(),
+        }
+    }
+
     /// Whether a rewrite map is active (for wiring assertions).
     pub fn is_active(&self) -> bool {
         self.map.is_some()
+    }
+}
+
+/// Address reported for mapped hosts: the retired 6to4 relay anycast address
+/// (RFC 7526). It is public, so it passes the private-address screen, and
+/// nothing answers on it if a request ever left without being rewritten.
+const MAPPED_HOST_PLACEHOLDER_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 88, 99, 1));
+
+/// Resolver counterpart of [`RewriteNetworkTransport`]: mapped hosts skip DNS,
+/// every other host goes to `inner`. Passthrough when no map is active.
+#[derive(Debug, Clone)]
+pub struct RewriteNetworkResolver<R> {
+    inner: R,
+    map: Option<Arc<HostRewriteMap>>,
+}
+
+impl<R> NetworkResolver for RewriteNetworkResolver<R>
+where
+    R: NetworkResolver,
+{
+    fn resolve_ips(&self, host: &str, port: u16) -> Result<Vec<IpAddr>, NetworkHttpError> {
+        if self
+            .map
+            .as_ref()
+            .is_some_and(|map| map.target_for(host).is_some())
+        {
+            return Ok(vec![MAPPED_HOST_PLACEHOLDER_IP]);
+        }
+        self.inner.resolve_ips(host, port)
     }
 }
 
@@ -233,11 +275,16 @@ where
 /// the single construction seam compositions should use so ALL vendor egress
 /// behaves identically under test redirection.
 pub fn default_policy_http_egress() -> Result<
-    PolicyNetworkHttpEgress<RewriteNetworkTransport<ReqwestNetworkTransport>>,
+    PolicyNetworkHttpEgress<
+        RewriteNetworkTransport<ReqwestNetworkTransport>,
+        RewriteNetworkResolver<SystemNetworkResolver>,
+    >,
     HostRewriteMapError,
 > {
-    Ok(PolicyNetworkHttpEgress::new(
-        RewriteNetworkTransport::from_env(ReqwestNetworkTransport::default())?,
+    let transport = RewriteNetworkTransport::from_env(ReqwestNetworkTransport::default())?;
+    let resolver = transport.resolver(SystemNetworkResolver);
+    Ok(PolicyNetworkHttpEgress::new_with_resolver(
+        transport, resolver,
     ))
 }
 
@@ -246,11 +293,17 @@ mod tests {
     use std::net::IpAddr;
     use std::sync::Mutex;
 
-    use ironclaw_host_api::action::NetworkMethod;
+    use ironclaw_host_api::{
+        action::{NetworkMethod, NetworkPolicy, NetworkTargetPattern},
+        resource::ResourceScope,
+    };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
-    use crate::types::NetworkUsage;
+    use crate::{
+        egress::NetworkHttpEgress,
+        types::{NetworkHttpRequest, NetworkUsage},
+    };
 
     fn request(url: &str, resolved_ips: Vec<IpAddr>) -> NetworkTransportRequest {
         NetworkTransportRequest {
@@ -504,6 +557,61 @@ mod tests {
                  so a shipped binary cannot be redirected"
             );
         }
+    }
+
+    /// A network where every host resolves to a private endpoint, as vendor
+    /// hosts do on some CI runners.
+    #[derive(Clone)]
+    struct PrivateNetworkResolver;
+
+    impl NetworkResolver for PrivateNetworkResolver {
+        fn resolve_ips(&self, _host: &str, _port: u16) -> Result<Vec<IpAddr>, NetworkHttpError> {
+            Ok(vec!["10.0.0.7".parse().expect("ip")])
+        }
+    }
+
+    #[tokio::test]
+    async fn mapped_hosts_ignore_private_dns_answers_and_unmapped_hosts_do_not() {
+        let inner = RecordingTransport::default();
+        let transport = RewriteNetworkTransport::from_env_value(
+            &inner,
+            Some("api.example.test=127.0.0.1:9099"),
+        )
+        .expect("active wrapper");
+        let resolver = transport.resolver(PrivateNetworkResolver);
+        let egress = PolicyNetworkHttpEgress::new_with_resolver(transport, resolver);
+        let send = |url: &str| {
+            egress.execute(NetworkHttpRequest {
+                scope: ResourceScope::system(),
+                method: NetworkMethod::Get,
+                url: url.to_string(),
+                headers: Vec::new(),
+                body: Vec::new(),
+                policy: NetworkPolicy {
+                    allowed_targets: vec![NetworkTargetPattern {
+                        scheme: None,
+                        host_pattern: "*.example.test".to_string(),
+                        port: None,
+                    }],
+                    deny_private_ip_ranges: true,
+                    max_egress_bytes: None,
+                },
+                response_body_limit: None,
+                timeout_ms: None,
+            })
+        };
+
+        send("https://api.example.test/v1")
+            .await
+            .expect("a mapped host is redirected whatever DNS says");
+        let denied = send("https://other.example.test/v1")
+            .await
+            .expect_err("an unmapped host keeps the private-address screen");
+
+        assert!(matches!(denied, NetworkHttpError::PolicyDenied { .. }));
+        let seen = inner.seen.lock().expect("seen lock");
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].url, "http://127.0.0.1:9099/v1");
     }
 
     #[test]

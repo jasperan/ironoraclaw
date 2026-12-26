@@ -20,6 +20,7 @@ use super::*;
 #[cfg(any(debug_assertions, feature = "test-support"))]
 pub(super) type HostHttpEgress = ironclaw_network::PolicyNetworkHttpEgress<
     ironclaw_network::RewriteNetworkTransport<ironclaw_network::ReqwestNetworkTransport>,
+    ironclaw_network::RewriteNetworkResolver<ironclaw_network::SystemNetworkResolver>,
 >;
 
 /// Production shape: no rewrite wrapper in the type at all.
