@@ -118,7 +118,9 @@ jobs:
           key: coverage-llvm23-${{ matrix.name }}
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@62b0f2dec647a8e604c6a0fda0e38530180dce20 # cargo-llvm-cov
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-llvm-cov@0.9.4
 
       - name: Install cargo-component
         uses: ./.github/actions/install-cargo-component
@@ -223,7 +225,9 @@ jobs:
           key: e2e-coverage-llvm23
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@62b0f2dec647a8e604c6a0fda0e38530180dce20 # cargo-llvm-cov
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-llvm-cov@0.9.4
 
       - name: Set up coverage instrumentation
         run: |
@@ -347,7 +351,7 @@ jobs:
 
       - name: Generate coverage report
         if: always()
-        run: cargo llvm-cov report --branch --skip-functions --lcov --output-path e2e-coverage.info
+        run: cargo llvm-cov report --branch --skip-functions --workspace --lcov --output-path e2e-coverage.info
 
       - name: Upload shipping-binary E2E coverage artifact
         if: always()
