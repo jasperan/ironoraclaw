@@ -61,7 +61,7 @@ ironclaw_loop_contracts = { path = "../../contracts/ironclaw_loop_contracts", ve
 ironclaw_turns = { path = "../ironclaw_turns" }
 ironclaw_wasm = { path = "../../lanes/ironclaw_wasm" }
 libsql = { version = "0.10", default-features = false, features = ["core", "replication", "remote", "tls"] }
-jsonschema = { version = "0.67", default-features = false }
+jsonschema = { version = "0.68", default-features = false }
 libc = "0.2"
 # Internal per-tenant CA for the sandbox egress proxy (W5, design doc
 # 2026-07-26-sandbox-credential-firewall-design.md §4). Generates the root
