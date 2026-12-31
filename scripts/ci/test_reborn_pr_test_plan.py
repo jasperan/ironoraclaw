@@ -2527,7 +2527,7 @@ class RebornPrTestPlanTests(unittest.TestCase):
         self.assertIn("CARGO_PACKAGES:", crate_job)
         self.assertIn("cargo-nextest@0.9.143", crate_job)
         self.assertIn(
-            "taiki-e/install-action@62b0f2dec647a8e604c6a0fda0e38530180dce20",
+            "taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347",
             crate_job,
         )
         self.assertIn("cargo nextest run --profile ci", crate_job)
