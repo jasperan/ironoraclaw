@@ -143,7 +143,7 @@ jobs:
       - name: "Enable pnpm"
         run: "corepack enable pnpm"
         shell: "bash"
-      - uses: swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f
+      - uses: swatinem/rust-cache@40880b8e0c0c94957362ab1608d2c2b424e2f026
         with:
           key: ${{ join(matrix.targets, '-') }}
           cache-provider: ${{ matrix.cache_provider }}
