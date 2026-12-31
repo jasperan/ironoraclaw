@@ -26,11 +26,11 @@ rust-version = "1.96"
 # first 48.x release with the fixes for RUSTSEC-2026-0633 through
 # RUSTSEC-2026-0648 and RUSTSEC-2026-0691 through RUSTSEC-2026-0693. The 49.x
 # line never received them, so do not move to it.
-wasmtime = { version = "49.0.7", features = ["component-model"] }
+wasmtime = { version = "48.0.12", features = ["component-model"] }
 # Only the WASI p2 host API is linked (`p2::add_to_linker_sync`). Keeping
 # defaults off avoids compiling unused p0/p1 WITX proc macros under remote CI
 # sccache workers, where registry sidecar WITX files are not present.
-wasmtime-wasi = { version = "49.0.7", default-features = false, features = ["p2"] }
+wasmtime-wasi = { version = "48.0.12", default-features = false, features = ["p2"] }
 
 # Maintainability guardrails against dead/speculative public API
 # (the "Theme 1" anti-pattern from the maintainability audit: accessors,
