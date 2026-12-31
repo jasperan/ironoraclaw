@@ -22,6 +22,15 @@ updates:
     # removing one without the other is a lie about who reviewed the diff.
     ignore:
       - dependency-name: "grammers-*"
+      # wasmtime 49.x never received the fixes for RUSTSEC-2026-0633 through
+      # RUSTSEC-2026-0648 and RUSTSEC-2026-0691 through RUSTSEC-2026-0693, and
+      # 50.x+ requires Rust 1.97 while the workspace MSRV is 1.96. The 48.x
+      # line is the patched one the workspace pins in Cargo.toml (48.0.12), so
+      # ignore major bumps until the MSRV moves; 48.x patch and minor updates
+      # still come through.
+      - dependency-name: "wasmtime*"
+        update-types:
+          - "version-update:semver-major"
     groups:
       tokio-ecosystem:
         patterns:
